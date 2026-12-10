@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nl2xq"
+version = "0.1.0"
+description = "NL2XQuery: transferring SQL knowledge to MQL, Cypher and Elasticsearch DSL via an intent plan (IR)"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "sqlglot>=25"]
+
+[project.optional-dependencies]
+exec = ["pymongo>=4", "mongomock>=4", "neo4j>=5", "elasticsearch>=8", "rdflib>=7"]
+train = ["torch", "transformers>=4.44", "peft>=0.12", "accelerate", "datasets"]
+infer = ["vllm", "openai>=1.30"]
+stats = ["scipy>=1.10", "matplotlib"]
+dev = ["pytest", "mongomock>=4", "scipy"]
+
+[project.scripts]
+nl2xq = "nl2xq.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
