@@ -1,0 +1,150 @@
+{
+  "name": "sparql_k50",
+  "language": "sparql",
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "ks": [
+    50
+  ],
+  "selection": "random",
+  "data": {
+    "train": "data/splits/sparql/train50.jsonl",
+    "test": "data/splits/sparql/test.jsonl",
+    "schemas": "data/schemas/sparql.json",
+    "sql_pool": "data/sql/spider_pool.jsonl"
+  },
+  "executor": {
+    "type": "sparql",
+    "graphs": "data/rdf"
+  },
+  "methods": [
+    {
+      "name": "zero_shot",
+      "type": "zero_shot",
+      "client": {
+        "backend": "openai",
+        "base_url": "http://localhost:8000/v1",
+        "api_key_env": "VLLM_API_KEY",
+        "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+      }
+    },
+    {
+      "name": "fewshot_qsim",
+      "type": "fewshot_qsim",
+      "n_shots": 5,
+      "client": {
+        "backend": "openai",
+        "base_url": "http://localhost:8000/v1",
+        "api_key_env": "VLLM_API_KEY",
+        "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+      }
+    },
+    {
+      "name": "direct_lora",
+      "type": "direct_lora",
+      "client": {
+        "backend": "openai",
+        "base_url": "http://localhost:8000/v1",
+        "api_key_env": "VLLM_API_KEY",
+        "model": "sparql_direct_k{k}_s{seed}",
+        "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "cache_dir": "data/cache/llm/sparql_direct_k{k}_s{seed}",
+        "adapter": "adapters/sparql/direct_k{k}_s{seed}"
+      }
+    },
+    {
+      "name": "sql_pivot",
+      "type": "sql_pivot",
+      "n_shots": 3,
+      "client": {
+        "backend": "openai",
+        "base_url": "http://localhost:8000/v1",
+        "api_key_env": "VLLM_API_KEY",
+        "model": "sql_stage1",
+        "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "cache_dir": "data/cache/llm/sql_stage1",
+        "adapter": "adapters/sql_stage1"
+      }
+    },
+    {
+      "name": "two_stage_template",
+      "type": "two_stage",
+      "planner": {
+        "client": {
+          "backend": "openai",
+          "base_url": "http://localhost:8000/v1",
+          "api_key_env": "VLLM_API_KEY",
+          "model": "planner_cot",
+          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "cache_dir": "data/cache/llm/planner_cot",
+          "adapter": "adapters/planner_cot"
+        },
+        "cot": true
+      },
+      "customizer": {
+        "type": "template",
+        "n_templates": 4,
+        "client": {
+          "backend": "openai",
+          "base_url": "http://localhost:8000/v1",
+          "api_key_env": "VLLM_API_KEY",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+        }
+      }
+    },
+    {
+      "name": "planner+rule",
+      "type": "two_stage",
+      "planner": {
+        "client": {
+          "backend": "openai",
+          "base_url": "http://localhost:8000/v1",
+          "api_key_env": "VLLM_API_KEY",
+          "model": "planner_cot",
+          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "cache_dir": "data/cache/llm/planner_cot",
+          "adapter": "adapters/planner_cot"
+        },
+        "cot": true
+      },
+      "ks": [
+        0
+      ],
+      "customizer": {
+        "type": "rule",
+        "n_templates": 0
+      }
+    }
+  ],
+  "training": {
+    "data_dir": "runs/sparql_k50/sft",
+    "lora": {
+      "r": 16,
+      "alpha": 32,
+      "dropout": 0.05,
+      "lr": 0.0002,
+      "epochs": 3,
+      "min_steps": 100,
+      "batch_size": 4,
+      "grad_accum": 4,
+      "max_len": 3072
+    },
+    "sql_adapter": "adapters/sql_stage1",
+    "sql_data": "data/sql/plans.jsonl",
+    "sql_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+    "planner_data": "data/sql/plans.jsonl",
+    "sql_schemas": "data/sql/schemas.json",
+    "planner_adapter": "adapters/planner_cot",
+    "planner_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+    "planner_cot": true
+  }
+}

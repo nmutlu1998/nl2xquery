@@ -202,9 +202,13 @@ class TemplateLibrary:
 
     # ------------------------------------------------------------ retrieve
     def retrieve(self, plan: Plan | None, schema: Schema | None, k: int = 4,
-                 exclude_ids: set[str] | None = None) -> list[tuple[Template, Exemplar, float]]:
+                 exclude_ids: set[str] | None = None, question: str | None = None
+                 ) -> list[tuple[Template, Exemplar, float]]:
         """Top-``k`` templates by weighted feature overlap with the plan; one
-        exemplar (closest signature) per template."""
+        exemplar (closest signature) per template.  ``question`` adds a small
+        lexical-similarity term (the only signal when exemplars have no plans,
+        e.g. SPARQL)."""
+        qtok = set(re.findall(r"\w+", question.lower())) if question else set()
         if plan is None:
             want: set[str] = set()
         else:
@@ -224,6 +228,8 @@ class TemplateLibrary:
                 s = 2.0 * _jac(access, ea) + 1.0 * _jac(intent, ei)
                 if plan is not None and f"intent:{plan.intent}" in es:
                     s += 0.5
+                if qtok:
+                    s += 0.5 * _jac(qtok, set(re.findall(r"\w+", e.question.lower())))
                 s += 0.01 * min(t.size, 50) / 50   # prefer well-populated templates on ties
                 if s > best_s:
                     best_e, best_s = e, s

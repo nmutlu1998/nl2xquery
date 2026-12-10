@@ -47,7 +47,7 @@ class _LLMCustomizer(Customizer):
     def templates(self, ex: Example, schema: Schema | None, plan: Plan | None) -> list[tuple[str, str, str, str]]:
         if self.library is None or self.n_templates == 0:
             return []
-        hits = self.library.retrieve(plan, schema, self.n_templates, exclude_ids={ex.id})
+        hits = self.library.retrieve(plan, schema, self.n_templates, exclude_ids={ex.id}, question=ex.question)
         # most relevant last, closest to the question
         return [(t.skeleton, e.question, e.plan or "", e.query) for t, e, _ in reversed(hits)]
 
@@ -95,6 +95,6 @@ def templates_for_training(library: TemplateLibrary, schemas: dict[str, Schema],
 
     def fn(ex: Example):
         plan = try_parse_plan(ex.meta.get("gold_plan", ""))
-        hits = library.retrieve(plan, schemas.get(ex.db_id), n_templates, exclude_ids={ex.id})
+        hits = library.retrieve(plan, schemas.get(ex.db_id), n_templates, exclude_ids={ex.id}, question=ex.question)
         return [(t.skeleton, e.question, e.plan or "", e.query) for t, e, _ in reversed(hits)]
     return fn
