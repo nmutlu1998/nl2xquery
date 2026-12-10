@@ -48,7 +48,11 @@ def _seg(s: str) -> str:
 
 
 def print_ref(r: FieldRef, qualify: bool) -> str:
-    path = ".".join(_seg(s) for s in r.path.split("."))
+    segs = r.path.split(".")
+    if any(not s for s in segs):          # literal dots in a column name (WikiSQL "No.")
+        path = f"`{r.path}`"
+    else:
+        path = ".".join(_seg(s) for s in segs)
     if qualify and r.entity:
         return f"{_seg(r.entity)}.{path}"
     return path
