@@ -12,7 +12,7 @@ ayrı bir commit olarak uygulanır; numaralar tez planındaki maddelerle eşleş
 | T1d | ES setinin MQL ile execution uyumu üzerinden doğrulanması (gerçek ES/Mongo ya da bellek-içi motorlar) | 1 | `nl2xq/data/validate_es.py`, `nl2xq/langs/es_engine.py`, `nl2xq/eval/execution.py` |
 | T2a | Plan (IR) veri yapısı + metin grameri (yazıcı/ayrıştırıcı), kanonikleştirme, plan farkı | 2 | `nl2xq/ir/{plan,grammar}.py` |
 | T2b | Sorgu→IR çıkarıcılar (SQL, MQL, Cypher, ES) ve IR→sorgu deterministik çeviriciler; kapsama oranı raporu | 2 | `nl2xq/langs/*`, `nl2xq/ir/coverage.py` |
-| T2c | İskelet kümeleme + plan/alan-tipi imzasına göre şablon kütüphanesi ve getirme | 2 | `nl2xq/templates/{cluster,library}.py` |
+| T2c | İskelet kümeleme + plan/alan-tipi imzasına göre şablon kütüphanesi ve getirme | 2 | `nl2xq/templates/library.py` |
 | T3a | LLM istemcileri (HF+PEFT, vLLM, OpenAI-uyumlu/DeepSeek, mock), prompt kurucular, BM25 | 3 | `nl2xq/llm/*`, `nl2xq/retrieval/bm25.py` |
 | T3b | LoRA SFT eğitim betiği (k örnek / tam veri / ardışık SQL→hedef) | 3, 4 | `nl2xq/training/*` |
 | T3c | Baselineler: zero-shot, soru-benzerliği few-shot, doğrudan LoRA (k/tam), SQL-pivot, SQL→hedef ardışık FT, eşit bütçeli self-consistency | 3 | `nl2xq/methods/baselines.py`, `nl2xq/methods/self_consistency.py` |
