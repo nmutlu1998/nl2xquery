@@ -150,7 +150,10 @@ def _cond(e: exp.Expression, ctx: _Ctx) -> Cond | None:
 
 
 def sql_to_ir(query: str, schema: Schema | None = None) -> Plan:
-    tree = parse_sql(query)
+    idents = None
+    if schema is not None:
+        idents = {f for e in schema.entities.values() for f in e.fields if "." in f or " " in f}
+    tree = parse_sql(query, idents)
     if not isinstance(tree, exp.Select):
         raise UnsupportedQuery(f"sql: {type(tree).__name__} (set operations are outside the grammar)")
     tables: list[str] = []

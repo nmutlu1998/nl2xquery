@@ -16,17 +16,21 @@ from nl2xq.langs.base import Executor, LanguageAdapter, QueryError, register
 _DQ = re.compile(r"'(?:[^']|'')*'|\"((?:[^\"]|\"\")*)\"")
 
 
-def normalize_quotes(query: str) -> str:
-    """Spider writes string literals in double quotes; make them single-quoted."""
+def normalize_quotes(query: str, identifiers: set[str] | None = None) -> str:
+    """Spider writes string literals in double quotes; make them single-quoted.
+    Double-quoted names listed in ``identifiers`` (e.g. dotted column names of a
+    document schema's SQL view) stay identifiers."""
     def rep(m: re.Match) -> str:
         if m.group(0).startswith("'"):
+            return m.group(0)
+        if identifiers and m.group(1) in identifiers:
             return m.group(0)
         return "'" + m.group(1).replace("'", "''") + "'"
     return _DQ.sub(rep, query)
 
 
-def parse_sql(query: str) -> exp.Expression:
-    query = normalize_quotes(query)
+def parse_sql(query: str, identifiers: set[str] | None = None) -> exp.Expression:
+    query = normalize_quotes(query, identifiers)
     try:
         tree = sqlglot.parse_one(query, read="sqlite")
     except sqlglot.errors.ParseError as e:
