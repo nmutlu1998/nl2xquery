@@ -37,3 +37,21 @@ def es_schema():
     e.add(Field("cast.role", "string", array=True, keyword=True, es_nested="cast"))
     s.entities["movies"] = e
     return s
+
+
+@pytest.fixture
+def graph_schema():
+    from nl2xq.data.schema import from_neo4j_text
+    return from_neo4j_text("movies", """Node properties:
+- **Movie**
+  - `title`: STRING
+  - `released`: INTEGER
+  - `genres`: LIST
+- **Person**
+  - `name`: STRING
+  - `born`: INTEGER
+- **Genre**
+  - `name`: STRING
+The relationships:
+(:Person)-[:ACTED_IN]->(:Movie)
+(:Movie)-[:IN_GENRE]->(:Genre)""")

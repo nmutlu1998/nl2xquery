@@ -235,6 +235,10 @@ def canonical(plan: Plan) -> Plan:
         limit=plan.limit,
         offset=plan.offset or None,
     )
+    # GROUP BY keys without any aggregate == SELECT DISTINCT keys
+    if p.group_by and not p.aggregates() and p.having is None and \
+            all(isinstance(e, FieldRef) for e in p.select) and set(map(repr, p.select)) <= set(map(repr, p.group_by)):
+        p.select, p.distinct, p.group_by = list(p.group_by), True, []
     # projection order is irrelevant for set-based execution matching
     p.select = sorted(p.select, key=repr)
     # DISTINCT over a grouped key is redundant
@@ -246,14 +250,24 @@ def canonical(plan: Plan) -> Plan:
 COMPONENTS = ("entities", "select", "distinct", "where", "group_by", "having", "order_by", "limit", "offset")
 
 
-def plan_diff(gold: Plan, pred: Plan) -> dict[str, bool]:
+def drop_implicit_count(p: Plan) -> Plan:
+    """ES ``terms`` buckets always carry ``doc_count``: a grouped COUNT(*) in the
+    projection is therefore implicit and can be dropped before comparison."""
+    if p.group_by and Agg("COUNT") in p.select:
+        return p.copy(select=[e for e in p.select if e != Agg("COUNT")])
+    return p
+
+
+def plan_diff(gold: Plan, pred: Plan, implicit_count: bool = False) -> dict[str, bool]:
     """Per-component equality after canonicalisation (True == component correct)."""
+    if implicit_count:
+        gold, pred = drop_implicit_count(gold), drop_implicit_count(pred)
     g, p = canonical(gold), canonical(pred)
     return {c: repr(getattr(g, c)) == repr(getattr(p, c)) for c in COMPONENTS}
 
 
-def plans_equal(a: Plan, b: Plan, ignore: tuple[str, ...] = ()) -> bool:
-    d = plan_diff(a, b)
+def plans_equal(a: Plan, b: Plan, ignore: tuple[str, ...] = (), implicit_count: bool = False) -> bool:
+    d = plan_diff(a, b, implicit_count)
     return all(v for k, v in d.items() if k not in ignore)
 
 
