@@ -1,0 +1,317 @@
+"""Config-driven experiment runner.
+
+    nl2xq prepare --config configs/mql_main.json   # SFT data + LoRA configs + train script
+    nl2xq run     --config configs/mql_main.json   # predictions + evaluation
+    nl2xq report  --runs runs/mql_main              # learning curves, buckets, significance
+
+Layout: ``runs/<exp>/<method>/k<k>/s<seed>/{preds,eval}.jsonl, metrics.json,
+errors.json, usage.json``.  Every string in a method spec may use ``{k}``,
+``{seed}``, ``{lang}``, ``{exp}`` placeholders (e.g. adapter paths).
+See ``configs/`` for complete examples and the README for the schema.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import shlex
+from pathlib import Path
+from typing import Any
+
+from nl2xq.data.examples import Example, load_examples, read_jsonl, write_jsonl
+from nl2xq.data.schema import Schema, load_schemas
+from nl2xq.eval.error_analysis import analyse
+from nl2xq.eval.metrics import GoldCache, evaluate, records_to_dicts, summarize
+from nl2xq.langs.base import Executor
+from nl2xq.llm.client import LLMClient, make_client
+from nl2xq.methods.base import Method, Prediction
+from nl2xq.methods.baselines import DirectLoRA, QuestionSimFewShot, SeqFT, SQLPivot, ZeroShot
+from nl2xq.methods.customizer import (LoRACustomizer, RuleCustomizer, TemplateCustomizer,
+                                      templates_for_training)
+from nl2xq.methods.pipeline import TwoStage, attach_gold_plans
+from nl2xq.methods.planner import Planner
+from nl2xq.methods.self_consistency import SelfConsistency, budget_samples
+from nl2xq.selection import select_k
+from nl2xq.templates.library import TemplateLibrary
+from nl2xq.training.sft_data import customizer_records, direct_records, planner_records, sql_records
+
+LORA_TYPES = {"direct_lora", "seq_ft"}
+
+
+# ================================================================ factories
+def build_executor(spec: dict[str, Any], schemas: dict[str, Schema]) -> Executor:
+    t = spec["type"]
+    if t == "mongo":
+        import pymongo
+        from nl2xq.langs.mql import MongoExecutor
+        return MongoExecutor(pymongo.MongoClient(spec.get("uri", "mongodb://localhost:27017")), spec.get("db_map"))
+    if t == "mongomock":
+        from nl2xq.data.validate_es import load_documents, mongomock_client
+        from nl2xq.langs.mql import MongoExecutor
+        return MongoExecutor(mongomock_client(load_documents(spec["docs"])))
+    if t == "es":
+        from elasticsearch import Elasticsearch
+        from nl2xq.langs.es import ElasticsearchExecutor
+        return ElasticsearchExecutor(Elasticsearch(spec.get("hosts", "http://localhost:9200")),
+                                     spec.get("prefix_db", False))
+    if t == "es_memory":
+        from nl2xq.data.validate_es import load_documents
+        from nl2xq.langs.es_engine import InMemoryES, InMemoryESExecutor
+        return InMemoryESExecutor(InMemoryES(load_documents(spec["docs"]), schemas))
+    if t == "neo4j":
+        from nl2xq.langs.cypher import Neo4jExecutor
+        db_map = {k: tuple(v) for k, v in spec.get("db_map", {}).items()}
+        auth = tuple(spec["auth"]) if spec.get("auth") else None
+        return Neo4jExecutor(spec.get("uri"), auth, db_map)  # type: ignore[arg-type]
+    if t == "sqlite":
+        from nl2xq.langs.sql import SQLiteExecutor
+        return SQLiteExecutor(spec["db_dir"])
+    if t == "sparql":
+        from nl2xq.langs.sparql import RDFLibExecutor
+        return RDFLibExecutor(spec["graphs"])
+    raise ValueError(f"unknown executor {t}")
+
+
+def _fmt(obj: Any, **kw: Any) -> Any:
+    if isinstance(obj, str):
+        try:
+            return obj.format(**kw)
+        except (KeyError, IndexError):
+            return obj
+    if isinstance(obj, dict):
+        return {k: _fmt(v, **kw) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_fmt(v, **kw) for v in obj]
+    return obj
+
+
+class Context:
+    def __init__(self, cfg: dict[str, Any], base_dir: Path):
+        self.cfg = cfg
+        self.base = base_dir
+        d = cfg["data"]
+        self.language = cfg["language"]
+        self.train = load_examples(self._p(d["train"]))
+        self.test = load_examples(self._p(d["test"]))
+        if cfg.get("limit_test"):
+            self.test = self.test[: cfg["limit_test"]]
+        self.schemas = load_schemas(str(self._p(d["schemas"]))) if d.get("schemas") else {}
+        self.sql_pool: list[tuple[str, str, str]] = []
+        if d.get("sql_pool"):     # jsonl rows {question, tables, sql}
+            self.sql_pool = [(r["question"], r["tables"], r["sql"]) for r in read_jsonl(self._p(d["sql_pool"]))]
+        self._executor: Executor | None = None
+        self._clients: dict[str, LLMClient] = {}
+        self._libs: dict[str, TemplateLibrary] = {}
+        attach_gold_plans(self.train, self.schemas)
+
+    def _p(self, p: str) -> Path:
+        q = Path(p)
+        return q if q.is_absolute() else self.base / q
+
+    @property
+    def executor(self) -> Executor:
+        if self._executor is None:
+            spec = dict(self.cfg["executor"])
+            for key in ("docs", "db_dir", "graphs"):
+                if isinstance(spec.get(key), str):
+                    spec[key] = str(self._p(spec[key]))
+            self._executor = build_executor(spec, self.schemas)
+        return self._executor
+
+    def client(self, spec: dict[str, Any]) -> LLMClient:
+        key = json.dumps(spec, sort_keys=True)
+        if key not in self._clients:
+            self._clients[key] = make_client(spec)
+        return self._clients[key]
+
+    def pool(self, k: int | str, seed: int, strategy: str) -> list[Example]:
+        if k in ("full", "all"):
+            return list(self.train)
+        if int(k) == 0:
+            return []
+        return select_k(self.train, int(k), self.schemas, strategy, seed)
+
+    def library(self, examples: list[Example], key: str) -> TemplateLibrary:
+        if key not in self._libs:
+            self._libs[key] = TemplateLibrary.build(examples, self.schemas)
+        return self._libs[key]
+
+
+def build_method(spec: dict[str, Any], ctx: Context, k: int | str, seed: int, run_dir: Path) -> Method:
+    lang = ctx.language
+    t = spec["type"]
+    strategy = spec.get("selection", ctx.cfg.get("selection", "diverse"))
+    pool = ctx.pool(k, seed, strategy)
+    if t in ("zero_shot", "direct_lora", "seq_ft"):
+        cls = {"zero_shot": ZeroShot, "direct_lora": DirectLoRA, "seq_ft": SeqFT}[t]
+        return cls(lang, ctx.client(spec["client"]))
+    if t == "fewshot_qsim":
+        return QuestionSimFewShot(lang, ctx.client(spec["client"]), pool,
+                                  n_shots=spec.get("n_shots", 5), same_db_first=spec.get("same_db_first", False))
+    if t == "sql_pivot":
+        return SQLPivot(lang, ctx.client(spec["client"]), ctx.sql_pool, n_shots=spec.get("n_shots", 3))
+    if t == "self_consistency":
+        base = build_method(spec["base"], ctx, k, seed, run_dir)
+        n = spec.get("n_samples", 8)
+        if isinstance(n, str) and n.startswith("match:"):
+            ref = run_dir.parent.parent.parent / n.split(":", 1)[1] / f"k{k}" / f"s{seed}" / "preds.jsonl"
+            if not ref.exists():
+                raise FileNotFoundError(f"budget reference {ref} missing: run that method first")
+            tgt = [r["extra"].get("gen_tokens", 0) for r in read_jsonl(ref)]
+            probe = base.sample(ctx.test[: min(50, len(ctx.test))], ctx.schemas)   # type: ignore[attr-defined]
+            per = sum(t for c in probe for _, t in c) / max(len(probe), 1)
+            n = budget_samples(sum(tgt) / max(len(tgt), 1), per, spec.get("max_samples", 32))
+        return SelfConsistency(base, ctx.executor, n_samples=int(n), temperature=spec.get("temperature", 0.7),
+                               seed=seed)  # type: ignore[arg-type]
+    if t == "two_stage":
+        planner = None
+        if not spec.get("oracle_plans"):
+            ps = spec["planner"]
+            planner = Planner(ctx.client(ps["client"]), cot=ps.get("cot", True), n_samples=ps.get("n_samples", 1),
+                              temperature=ps.get("temperature", 0.6))
+        cs = spec["customizer"]
+        ctype = cs["type"]
+        lib = None
+        if cs.get("n_templates", 4 if ctype == "template" else 0):
+            src = pool if cs.get("library_from", "pool") == "pool" and pool else ctx.train
+            lib = ctx.library(src, f"{cs.get('library_from', 'pool')}-{k}-{seed}-{strategy}")
+        if ctype == "template":
+            cust = TemplateCustomizer(lang, ctx.client(cs["client"]), lib, cs.get("n_templates", 4))
+        elif ctype == "lora":
+            cust = LoRACustomizer(lang, ctx.client(cs["client"]), lib, cs.get("n_templates", 0))
+        elif ctype == "rule":
+            cust = RuleCustomizer(lang)
+        else:
+            raise ValueError(ctype)
+        fb = build_method(spec["fallback"], ctx, k, seed, run_dir) if spec.get("fallback") else None
+        return TwoStage(lang, planner, cust, oracle_plans=spec.get("oracle_plans", False),
+                        fallback=fb, n_custom=spec.get("n_custom", 1),  # type: ignore[arg-type]
+                        executor=ctx.executor if spec.get("n_custom", 1) > 1 else None)
+    raise ValueError(f"unknown method type {t}")
+
+
+def _needs_k(spec: dict[str, Any]) -> bool:
+    t = spec["type"]
+    if t == "self_consistency":
+        return _needs_k(spec["base"])
+    if t == "two_stage":
+        cs = spec["customizer"]
+        return cs["type"] == "lora" or bool(cs.get("n_templates", 4 if cs["type"] == "template" else 0))
+    return t in LORA_TYPES or t == "fewshot_qsim"
+
+
+# ===================================================================== run
+def run(config: str | Path, only: list[str] | None = None, overwrite: bool = False) -> Path:
+    cfg_path = Path(config)
+    cfg = json.loads(cfg_path.read_text())
+    base = Path(cfg.get("base_dir", "."))
+    ctx = Context(cfg, base)
+    out_root = base / cfg.get("out_dir", "runs") / cfg["name"]
+    gold = GoldCache(ctx.executor)
+    for spec in cfg["methods"]:
+        name = spec["name"]
+        if only and name not in only:
+            continue
+        ks = spec.get("ks", cfg.get("ks", [0])) if _needs_k(spec) else [0]
+        inner_t = spec["base"]["type"] if spec["type"] == "self_consistency" else spec["type"]
+        if inner_t in LORA_TYPES or inner_t == "fewshot_qsim" or (
+                inner_t == "two_stage" and (spec.get("base", spec))["customizer"]["type"] == "lora"):
+            ks = [k for k in ks if k != 0]
+        seeds = spec.get("seeds", cfg.get("seeds", [0]))
+        for k in ks:
+            for seed in seeds:
+                d = out_root / name / f"k{k}" / f"s{seed}"
+                if (d / "metrics.json").exists() and not overwrite:
+                    continue
+                d.mkdir(parents=True, exist_ok=True)
+                s = _fmt(copy.deepcopy(spec), k=k, seed=seed, lang=ctx.language, exp=cfg["name"])
+                method = build_method(s, ctx, k, seed, d)
+                preds = method.predict(ctx.test, ctx.schemas)
+                write_jsonl(d / "preds.jsonl", preds)
+                recs = evaluate(ctx.test, preds, ctx.executor, ctx.schemas, gold)
+                write_jsonl(d / "eval.jsonl", records_to_dicts(recs))
+                m = summarize(recs)
+                m.update({"method": name, "type": spec["type"], "k": k, "seed": seed})
+                (d / "metrics.json").write_text(json.dumps(m, indent=2))
+                u = method.usage()
+                (d / "usage.json").write_text(json.dumps(
+                    {**u.__dict__, "gen_tokens_per_example":
+                     sum(p.extra.get("gen_tokens", 0) for p in preds) / max(len(preds), 1)}, indent=2))
+                if any("plan" in p.extra for p in preds):
+                    ea = analyse(ctx.test, preds, recs, ctx.schemas)
+                    (d / "errors.json").write_text(json.dumps(ea, indent=2))
+                print(f"[{name} k={k} seed={seed}] ex_acc={m['ex_acc']:.3f} (n={m['n_gold_ok']})")
+    return out_root
+
+
+# ================================================================= prepare
+def prepare(config: str | Path) -> Path:
+    """Write SFT jsonl files, LoRA configs and ``train_all.sh`` for every adapter
+    referenced by the config (direct LoRA / sequential FT / LoRA customizer)."""
+    cfg = json.loads(Path(config).read_text())
+    base = Path(cfg.get("base_dir", "."))
+    ctx = Context(cfg, base)
+    tr = cfg.get("training", {})
+    out = base / tr.get("data_dir", f"runs/{cfg['name']}/sft")
+    out.mkdir(parents=True, exist_ok=True)
+    lora_defaults = tr.get("lora", {})
+    jobs: list[str] = []
+    written: set[str] = set()
+
+    def job(train_file: Path, out_dir: str, init: str | None, seed: int, model: str) -> None:
+        c = {"base_model": model, "train_file": str(train_file), "output_dir": out_dir, "seed": seed,
+             **lora_defaults}
+        if init:
+            c["init_adapter"] = init
+        cfile = train_file.with_suffix(".lora.json")
+        cfile.write_text(json.dumps(c, indent=2))
+        jobs.append(f"python -m nl2xq.training.lora --config {shlex.quote(str(cfile))}")
+
+    for spec in cfg["methods"]:
+        t = spec["type"]
+        inner = spec["base"] if t == "self_consistency" else spec
+        it = inner["type"]
+        role = ("direct" if it in LORA_TYPES else
+                "customizer" if it == "two_stage" and inner["customizer"]["type"] == "lora" else None)
+        if role is None:
+            continue
+        ks = [k for k in inner.get("ks", cfg.get("ks", [])) if k != 0]
+        for k in ks:
+            for seed in inner.get("seeds", cfg.get("seeds", [0])):
+                s = _fmt(copy.deepcopy(inner), k=k, seed=seed, lang=ctx.language, exp=cfg["name"])
+                strategy = s.get("selection", cfg.get("selection", "diverse"))
+                pool = ctx.pool(k, seed, strategy)
+                client = s["client"] if role == "direct" else s["customizer"]["client"]
+                adapter = client.get("adapter")
+                model = client.get("base_model") or client.get("model")
+                if not adapter or adapter in written:
+                    continue
+                written.add(adapter)
+                f = out / f"{role}_{ctx.language}_{strategy}_k{k}_s{seed}.jsonl"
+                if role == "direct":
+                    write_jsonl(f, direct_records(pool, ctx.schemas))
+                else:
+                    nt = s["customizer"].get("n_templates", 0)
+                    tf = templates_for_training(ctx.library(pool, f"pool-{k}-{seed}-{strategy}"), ctx.schemas, nt) \
+                        if nt else None
+                    write_jsonl(f, customizer_records(pool, ctx.schemas, tf))
+                init = None
+                if it == "seq_ft":
+                    init = tr.get("sql_adapter")
+                    if not init:
+                        raise ValueError("seq_ft needs training.sql_adapter (stage-1 NL->SQL adapter)")
+                job(f, adapter, init, seed, model)
+    # planner + stage-1 SQL adapter data from SQL corpora (if provided)
+    for key, role in (("planner_data", "planner"), ("sql_data", "sql")):
+        if tr.get(key):
+            exs = load_examples(base / tr[key])
+            sch = load_schemas(str(base / tr["sql_schemas"])) if tr.get("sql_schemas") else {}
+            recs = planner_records(exs, sch, tr.get("planner_cot", True)) if role == "planner" else sql_records(exs, sch)
+            f = out / f"{role}.jsonl"
+            write_jsonl(f, recs)
+            target = tr.get(f"{role}_adapter")
+            if target:
+                job(f, target, None, 0, tr.get(f"{role}_model", lora_defaults.get("base_model", "")))
+    script = out / "train_all.sh"
+    script.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + "\n".join(jobs) + "\n")
+    script.chmod(0o755)
+    return script

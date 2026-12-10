@@ -33,8 +33,34 @@ class Executor(ABC):
         pass
 
 
+def _guard(fn, exc_type):
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except QueryError:
+            raise
+        except RecursionError as e:
+            raise exc_type("query too deeply nested") from e
+        except Exception as e:  # noqa: BLE001 - malformed model output must never crash evaluation
+            raise exc_type(f"{type(e).__name__}: {e}") from e
+    return wrapper
+
+
 class LanguageAdapter(ABC):
+    """Subclasses' ``parse``/``skeleton`` raise :class:`QueryError` and
+    ``to_ir``/``render`` raise :class:`UnsupportedQuery` for any internal error."""
+
     name: str = ""
+
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        for m, et in (("parse", QueryError), ("skeleton", QueryError), ("structural_kinds", QueryError),
+                      ("to_ir", UnsupportedQuery), ("render", UnsupportedQuery)):
+            if m in cls.__dict__:
+                setattr(cls, m, _guard(cls.__dict__[m], et))
 
     @abstractmethod
     def parse(self, query: str) -> Any:

@@ -52,6 +52,15 @@ class MQLQuery:
 
 
 def parse_mql(query: str) -> MQLQuery:
+    try:
+        return _parse_mql(query)
+    except QueryError:
+        raise
+    except Exception as e:  # noqa: BLE001 - any parser crash is a malformed query
+        raise QueryError(f"mql: malformed query ({type(e).__name__}: {e})") from e
+
+
+def _parse_mql(query: str) -> MQLQuery:
     q = query.strip().rstrip(";")
     m = _HEAD.match(q)
     if not m:

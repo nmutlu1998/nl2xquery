@@ -1,0 +1,284 @@
+"""Command-line entry point: ``nl2xq <command> ...`` (or ``python -m nl2xq.cli``)."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+
+def _dump(obj, path: str | None) -> None:
+    txt = json.dumps(obj, indent=2, ensure_ascii=False, default=str)
+    if path:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(txt)
+    else:
+        print(txt)
+
+
+def cmd_load(a):
+    from nl2xq.data.examples import save_examples
+    from nl2xq.data.loaders import load_es_m2q2, load_m2q2, load_text2cypher
+    if a.dataset == "m2q2":
+        exs, schemas = load_m2q2(a.input), {}
+    elif a.dataset == "es":
+        exs, schemas = load_es_m2q2(a.input), {}
+    else:
+        exs, schemas = load_text2cypher(a.input)
+    save_examples(a.output, exs)
+    if schemas and a.schemas_out:
+        _dump({k: v.to_dict() for k, v in schemas.items()}, a.schemas_out)
+    print(f"{len(exs)} examples -> {a.output}")
+
+
+def cmd_infer_schema(a):
+    from nl2xq.data.schema import from_es_mapping, infer_from_documents
+    from nl2xq.data.validate_es import load_documents
+    if a.es_mappings:
+        maps = json.loads(Path(a.es_mappings).read_text())     # {db_id: {index: mapping}}
+        out = {db: from_es_mapping(db, m).to_dict() for db, m in maps.items()}
+    else:
+        docs = load_documents(a.docs)
+        out = {db: infer_from_documents(db, colls).to_dict() for db, colls in docs.items()}
+    _dump(out, a.output)
+
+
+def cmd_split(a):
+    from nl2xq.data.examples import load_examples, save_examples
+    from nl2xq.data.split import group_key_fn, group_split, leakage_report
+    exs = load_examples(a.input)
+    ratios = dict(zip(("train", "dev", "test"), map(float, a.ratios.split(","))))
+    res = group_split(exs, ratios, a.seed, group_key_fn(a.group_by, a.coarse), a.max_group_frac)
+    out = Path(a.out_dir)
+    for s, rows in res.splits.items():
+        save_examples(out / f"{s}.jsonl", rows)
+    rep = {"sizes": res.sizes(), "leakage": leakage_report(res.splits)}
+    _dump(rep, str(out / "split_report.json"))
+    print(json.dumps(rep, indent=2))
+
+
+def cmd_audit(a):
+    from nl2xq.data.audit_cypher import audit, clean, export_manual_sample
+    from nl2xq.data.examples import load_examples, save_examples
+    from nl2xq.data.schema import load_schemas
+    exs = load_examples(a.input)
+    schemas = load_schemas(a.schemas) if a.schemas else {}
+    ex = None
+    if a.neo4j_uri:
+        from nl2xq.langs.cypher import Neo4jExecutor
+        ex = Neo4jExecutor(a.neo4j_uri, tuple(a.neo4j_auth.split(":", 1)) if a.neo4j_auth else None)
+    res = audit(exs, schemas, ex)
+    save_examples(a.clean_out, clean(exs, res))
+    if a.sample_out:
+        export_manual_sample(a.sample_out, exs, res, a.per_flag, a.n_unflagged, a.seed)
+    _dump(res.summary(len(exs)), a.report)
+
+
+def cmd_validate_es(a):
+    from nl2xq.data.examples import load_examples
+    from nl2xq.data.schema import load_schemas
+    from nl2xq.data.validate_es import load_documents, mongomock_client, validate
+    from nl2xq.langs.mql import MongoExecutor
+    es_exs, mql_exs = load_examples(a.es), load_examples(a.mql)
+    schemas = load_schemas(a.es_schemas) if a.es_schemas else {}
+    if a.es_host:
+        from elasticsearch import Elasticsearch
+        from nl2xq.langs.es import ElasticsearchExecutor
+        es_exec = ElasticsearchExecutor(Elasticsearch(a.es_host), a.prefix_db)
+    else:
+        from nl2xq.langs.es_engine import InMemoryES, InMemoryESExecutor
+        es_exec = InMemoryESExecutor(InMemoryES(load_documents(a.docs), schemas))
+    if a.mongo_uri:
+        import pymongo
+        mql_exec = MongoExecutor(pymongo.MongoClient(a.mongo_uri))
+    else:
+        mql_exec = MongoExecutor(mongomock_client(load_documents(a.docs)))
+    rep = validate(es_exs, {e.id: e for e in mql_exs}, es_exec, mql_exec)
+    _dump({"summary": rep.summary(), "status": rep.status, "detail": rep.detail}, a.report)
+    print(json.dumps(rep.summary(), indent=2))
+
+
+def cmd_coverage(a):
+    from nl2xq.data.examples import load_examples
+    from nl2xq.data.schema import load_schemas
+    from nl2xq.experiments.runner import build_executor
+    from nl2xq.ir.coverage import coverage_report
+    exs = load_examples(a.input)
+    schemas = load_schemas(a.schemas) if a.schemas else {}
+    ex = build_executor(json.loads(a.executor), schemas) if a.executor else None
+    rep = coverage_report(exs, schemas, ex)
+    _dump(rep, a.report)
+    print(json.dumps({k: v for k, v in rep.items() if k != "records"}, indent=2))
+
+
+def cmd_templates(a):
+    from nl2xq.data.examples import load_examples
+    from nl2xq.data.schema import load_schemas
+    from nl2xq.templates.library import TemplateLibrary
+    lib = TemplateLibrary.build(load_examples(a.input), load_schemas(a.schemas) if a.schemas else {},
+                                a.threshold, a.max_exemplars)
+    lib.save(a.output)
+    print(json.dumps(lib.stats(), indent=2))
+
+
+def cmd_select(a):
+    from nl2xq.data.examples import load_examples, save_examples
+    from nl2xq.data.schema import load_schemas
+    from nl2xq.selection import coverage_of, select_k
+    exs = load_examples(a.input)
+    schemas = load_schemas(a.schemas) if a.schemas else {}
+    sel = select_k(exs, a.k, schemas, a.strategy, a.seed)
+    save_examples(a.output, sel)
+    print(json.dumps({"k": len(sel), "feature_coverage": coverage_of(sel, exs, schemas)}, indent=2))
+
+
+def cmd_sql_corpus(a):
+    from nl2xq.data.examples import save_examples
+    from nl2xq.data.sql_corpora import attach_plans, generate_cots, load_spider, load_wikisql
+    exs, schemas = [], {}
+    if a.spider:
+        e, s = load_spider(a.spider)
+        exs += e
+        schemas.update(s)
+    if a.wikisql:
+        data, tables = a.wikisql.split(",")
+        e, s = load_wikisql(data, tables)
+        exs += e
+        schemas.update(s)
+    stats = {"plans": attach_plans(exs, schemas)}
+    if a.teacher:
+        from nl2xq.llm.client import make_client
+        stats["cot"] = generate_cots(exs, schemas, make_client(json.loads(a.teacher)))
+    save_examples(a.output, [e for e in exs if e.meta.get("gold_plan")])
+    _dump({k: v.to_dict() for k, v in schemas.items()}, a.schemas_out)
+    print(json.dumps(stats, indent=2))
+
+
+def cmd_prepare(a):
+    from nl2xq.experiments.runner import prepare
+    print(prepare(a.config))
+
+
+def cmd_run(a):
+    from nl2xq.experiments.runner import run
+    print(run(a.config, a.only, a.overwrite))
+
+
+def cmd_report(a):
+    from nl2xq.eval.report import markdown, plot_curves
+    md = markdown(a.runs, a.reference)
+    if a.output:
+        Path(a.output).write_text(md)
+    print(md)
+    if a.plot:
+        plot_curves(a.runs, a.plot)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="nl2xq")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("load", help="normalise a raw dataset to examples jsonl")
+    p.add_argument("dataset", choices=["m2q2", "es", "text2cypher"])
+    p.add_argument("input")
+    p.add_argument("output")
+    p.add_argument("--schemas-out")
+    p.set_defaults(fn=cmd_load)
+
+    p = sub.add_parser("infer-schema", help="schema from documents dir or ES mappings")
+    p.add_argument("--docs")
+    p.add_argument("--es-mappings")
+    p.add_argument("--output", required=True)
+    p.set_defaults(fn=cmd_infer_schema)
+
+    p = sub.add_parser("split", help="skeleton-grouped train/dev/test split")
+    p.add_argument("input")
+    p.add_argument("out_dir")
+    p.add_argument("--ratios", default="0.7,0.1,0.2")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--group-by", default="skeleton", choices=["skeleton", "skeleton+db", "db"])
+    p.add_argument("--coarse", action="store_true")
+    p.add_argument("--max-group-frac", type=float, default=0.02)
+    p.set_defaults(fn=cmd_split)
+
+    p = sub.add_parser("audit-cypher", help="Text2Cypher noise audit")
+    p.add_argument("input")
+    p.add_argument("--schemas")
+    p.add_argument("--neo4j-uri")
+    p.add_argument("--neo4j-auth", help="user:password")
+    p.add_argument("--clean-out", required=True)
+    p.add_argument("--report")
+    p.add_argument("--sample-out")
+    p.add_argument("--per-flag", type=int, default=30)
+    p.add_argument("--n-unflagged", type=int, default=50)
+    p.add_argument("--seed", type=int, default=0)
+    p.set_defaults(fn=cmd_audit)
+
+    p = sub.add_parser("validate-es", help="ES vs MQL execution agreement")
+    p.add_argument("--es", required=True)
+    p.add_argument("--mql", required=True)
+    p.add_argument("--docs", help="documents dir (for in-memory engines)")
+    p.add_argument("--es-schemas")
+    p.add_argument("--es-host")
+    p.add_argument("--prefix-db", action="store_true")
+    p.add_argument("--mongo-uri")
+    p.add_argument("--report")
+    p.set_defaults(fn=cmd_validate_es)
+
+    p = sub.add_parser("coverage", help="plan-grammar coverage")
+    p.add_argument("input")
+    p.add_argument("--schemas")
+    p.add_argument("--executor", help='JSON executor spec, e.g. {"type": "mongomock", "docs": "..."}')
+    p.add_argument("--report")
+    p.set_defaults(fn=cmd_coverage)
+
+    p = sub.add_parser("templates", help="build template library")
+    p.add_argument("input")
+    p.add_argument("output")
+    p.add_argument("--schemas")
+    p.add_argument("--threshold", type=float, default=0.8)
+    p.add_argument("--max-exemplars", type=int, default=3)
+    p.set_defaults(fn=cmd_templates)
+
+    p = sub.add_parser("select", help="choose k training examples")
+    p.add_argument("input")
+    p.add_argument("output")
+    p.add_argument("--k", type=int, required=True)
+    p.add_argument("--strategy", default="diverse", choices=["diverse", "random", "stratified"])
+    p.add_argument("--schemas")
+    p.add_argument("--seed", type=int, default=0)
+    p.set_defaults(fn=cmd_select)
+
+    p = sub.add_parser("sql-corpus", help="Spider/WikiSQL -> plans (+ teacher CoT)")
+    p.add_argument("--spider")
+    p.add_argument("--wikisql", help="data.jsonl,tables.jsonl")
+    p.add_argument("--teacher", help='client JSON, e.g. {"backend": "openai", "model": "deepseek-reasoner", '
+                                     '"base_url": "https://api.deepseek.com", "api_key_env": "DEEPSEEK_API_KEY", '
+                                     '"cache_dir": "data/cache/cot"}')
+    p.add_argument("--output", required=True)
+    p.add_argument("--schemas-out", required=True)
+    p.set_defaults(fn=cmd_sql_corpus)
+
+    p = sub.add_parser("prepare", help="write SFT data + LoRA configs for an experiment")
+    p.add_argument("--config", required=True)
+    p.set_defaults(fn=cmd_prepare)
+
+    p = sub.add_parser("run", help="run an experiment config")
+    p.add_argument("--config", required=True)
+    p.add_argument("--only", nargs="*")
+    p.add_argument("--overwrite", action="store_true")
+    p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser("report", help="aggregate runs into tables")
+    p.add_argument("--runs", required=True)
+    p.add_argument("--reference")
+    p.add_argument("--output")
+    p.add_argument("--plot")
+    p.set_defaults(fn=cmd_report)
+
+    a = ap.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

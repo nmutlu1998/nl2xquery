@@ -199,8 +199,18 @@ def make_client(spec: dict[str, Any]) -> LLMClient:
     if backend == "vllm":
         return VLLMClient(**spec)
     if backend == "openai":
+        # "adapter"/"base_model" are metadata for `nl2xq prepare` (the served LoRA is addressed by "model")
+        spec.pop("adapter", None)
+        spec.pop("base_model", None)
         return OpenAICompatClient(**spec)
     if backend == "mock":
-        reply = spec.get("reply", "")
-        return MockClient(lambda _m, _i: reply)
+        # {"backend": "mock", "rules": [[regex, reply], ...], "reply": default}
+        import re as _re
+        rules = [(_re.compile(r, _re.S), rep) for r, rep in spec.get("rules", [])]
+        default = spec.get("reply", "")
+
+        def fn(msgs: list[Message], _i: int) -> str:
+            last = msgs[-1]["content"]
+            return next((rep for rx, rep in rules if rx.search(last)), default)
+        return MockClient(fn)
     raise ValueError(backend)

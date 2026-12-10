@@ -71,7 +71,7 @@ class JSParser:
             return self.obj()
         if c == "[":
             return self.arr()
-        if c in "\"'":
+        if c and c in "\"'":
             return self.string()
         if c == "/":
             return self.regex()
@@ -172,7 +172,7 @@ class JSParser:
 
     def key(self) -> str:
         c = self.peek()
-        if c in "\"'":
+        if c and c in "\"'":
             return self.string()
         if c.isdigit():
             return str(self.value())
