@@ -22,3 +22,11 @@ ayrı bir commit olarak uygulanır; numaralar tez planındaki maddelerle eşleş
 | T6 | (Opsiyonel) SPARQL adaptörü: IR→SPARQL, rdflib ile yürütme, 50 örnekli deney yapılandırması | 6 | `nl2xq/langs/sparql.py` |
 
 Veri setlerinin `data/raw/` altında bulunduğu varsayılır; beklenen biçimler `README.md`'de.
+
+## Durum
+
+Tüm görevler (T0–T6) uygulandı; her biri ayrı commit. `pytest -q` ile 86 test: ayrıştırıcılar,
+iskelet bölme, gürültü denetimi, ES doğrulaması (bellek-içi ES + mongomock), IR round-trip ve MQL↔ES
+çapraz execution uyumu, şablon getirme, seçim, baselineler, planlayıcı, iki aşamalı boru hattı,
+istatistik testleri, hata analizi ve mock LLM'lerle uçtan uca koşucu. GPU gerektiren kısımlar
+(LoRA eğitimi, gerçek model çıkarımı) ve canlı veritabanı yürütücüleri burada çalıştırılmadı.
