@@ -625,11 +625,16 @@ def _agg_rows(aggs: dict, prefix: dict) -> list[dict]:
 
 
 class InMemoryESExecutor(Executor):
-    def __init__(self, engine: InMemoryES):
-        self.engine = engine
+    def __init__(self, engine: InMemoryES, default_index: str | None = None):
+        self.engine, self.default_index = engine, default_index
 
     def execute(self, query: str, db_id: str) -> list[dict[str, Any]]:
         q = parse_es(query)
+        if not q.index:
+            idx = self.default_index
+            if idx is None and len(self.engine.data.get(db_id, {})) == 1:
+                idx = next(iter(self.engine.data[db_id]))
+            q = type(q)(idx, q.endpoint, q.body)
         if not q.index:
             raise QueryError("es: query has no index")
         if q.endpoint == "_count":

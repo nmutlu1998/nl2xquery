@@ -718,30 +718,39 @@ class Neo4jExecutor(Executor):
     """Executes Cypher through the official ``neo4j`` driver.
 
     ``db_map`` maps ``db_id`` -> (uri, user, password, database) for setups like
-    the Neo4j demo servers used by Text2Cypher.
+    the Neo4j demo servers used by Text2Cypher. With ``demo_aliases`` every
+    other ``db_id`` is taken to be a demo-server alias whose user, password and
+    database are all the alias (the convention of demo.neo4jlabs.com).
     """
 
     def __init__(self, uri: str | None = None, auth: tuple[str, str] | None = None,
-                 db_map: dict[str, tuple] | None = None, timeout: float = 30.0, max_rows: int = 10000):
+                 db_map: dict[str, tuple] | None = None, timeout: float = 30.0, max_rows: int = 10000,
+                 demo_aliases: bool = False):
         try:
             import neo4j  # noqa: F401
         except ImportError as e:  # pragma: no cover
             raise ImportError("pip install neo4j") from e
         self.uri, self.auth, self.db_map = uri, auth, db_map or {}
-        self.timeout, self.max_rows = timeout, max_rows
-        self._drivers: dict[str, Any] = {}
+        self.timeout, self.max_rows, self.demo_aliases = timeout, max_rows, demo_aliases
+        self._drivers: dict[Any, Any] = {}
 
     def _driver(self, uri: str, auth: Any):
         import neo4j
-        if uri not in self._drivers:
-            self._drivers[uri] = neo4j.GraphDatabase.driver(uri, auth=auth)
-        return self._drivers[uri]
+        key = (uri, tuple(auth) if auth else None)   # demo dbs share a uri, not credentials
+        if key not in self._drivers:
+            self._drivers[key] = neo4j.GraphDatabase.driver(uri, auth=auth)
+        return self._drivers[key]
 
     def execute(self, query: str, db_id: str) -> list[dict[str, Any]]:
         import neo4j
         if db_id in self.db_map:
             uri, user, pwd, database = self.db_map[db_id]
             auth = (user, pwd)
+        elif self.demo_aliases:
+            if not db_id or db_id.startswith("schema-"):
+                raise QueryError(f"cypher: no database alias for {db_id!r} "
+                                 "(load with --alias-source to recover it)")
+            uri, auth, database = self.uri, (db_id, db_id), db_id
         else:
             uri, auth, database = self.uri, self.auth, db_id or None
         try:

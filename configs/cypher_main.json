@@ -14,22 +14,15 @@
   ],
   "selection": "diverse",
   "data": {
-    "train": "data/splits/cypher/train.jsonl",
-    "test": "data/splits/cypher/test.jsonl",
-    "schemas": "data/schemas/cypher.json",
+    "train": "data/processed/cypher_train.jsonl",
+    "test": "data/processed/cypher_test.jsonl",
+    "schemas": "data/processed/cypher_schemas.json",
     "sql_pool": "data/sql/spider_pool.jsonl"
   },
   "executor": {
     "type": "neo4j",
     "uri": "neo4j+s://demo.neo4jlabs.com:7687",
-    "db_map": {
-      "movies": [
-        "neo4j+s://demo.neo4jlabs.com:7687",
-        "movies",
-        "movies",
-        "movies"
-      ]
-    }
+    "demo_aliases": true
   },
   "methods": [
     {

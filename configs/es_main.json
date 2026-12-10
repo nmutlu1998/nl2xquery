@@ -14,15 +14,16 @@
   ],
   "selection": "diverse",
   "data": {
-    "train": "data/splits/es/train.jsonl",
-    "test": "data/splits/es/test.jsonl",
-    "schemas": "data/schemas/es.json",
+    "train": "data/processed/es_train.jsonl",
+    "test": "data/processed/es_test.jsonl",
+    "schemas": "resources/schemas/sample_mflix.json",
     "sql_pool": "data/sql/spider_pool.jsonl"
   },
   "executor": {
     "type": "es",
     "hosts": "http://localhost:9200",
-    "prefix_db": true
+    "prefix_db": false,
+    "default_index": "movies"
   },
   "methods": [
     {

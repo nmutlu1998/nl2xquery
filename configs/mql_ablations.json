@@ -12,9 +12,9 @@
   ],
   "selection": "diverse",
   "data": {
-    "train": "data/splits/mql/train.jsonl",
-    "test": "data/splits/mql/test.jsonl",
-    "schemas": "data/schemas/mql.json",
+    "train": "data/processed/mql_train.jsonl",
+    "test": "data/processed/mql_test.jsonl",
+    "schemas": "resources/schemas/sample_mflix.json",
     "sql_pool": "data/sql/spider_pool.jsonl"
   },
   "executor": {

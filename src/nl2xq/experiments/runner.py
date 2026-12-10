@@ -52,16 +52,19 @@ def build_executor(spec: dict[str, Any], schemas: dict[str, Schema]) -> Executor
         from elasticsearch import Elasticsearch
         from nl2xq.langs.es import ElasticsearchExecutor
         return ElasticsearchExecutor(Elasticsearch(spec.get("hosts", "http://localhost:9200")),
-                                     spec.get("prefix_db", False))
+                                     spec.get("prefix_db", False),
+                                     default_index=spec.get("default_index"))
     if t == "es_memory":
         from nl2xq.data.validate_es import load_documents
         from nl2xq.langs.es_engine import InMemoryES, InMemoryESExecutor
-        return InMemoryESExecutor(InMemoryES(load_documents(spec["docs"]), schemas))
+        return InMemoryESExecutor(InMemoryES(load_documents(spec["docs"]), schemas),
+                                  spec.get("default_index"))
     if t == "neo4j":
         from nl2xq.langs.cypher import Neo4jExecutor
         db_map = {k: tuple(v) for k, v in spec.get("db_map", {}).items()}
         auth = tuple(spec["auth"]) if spec.get("auth") else None
-        return Neo4jExecutor(spec.get("uri"), auth, db_map)  # type: ignore[arg-type]
+        return Neo4jExecutor(spec.get("uri"), auth, db_map,  # type: ignore[arg-type]
+                             demo_aliases=spec.get("demo_aliases", False))
     if t == "sqlite":
         from nl2xq.langs.sql import SQLiteExecutor
         return SQLiteExecutor(spec["db_dir"])

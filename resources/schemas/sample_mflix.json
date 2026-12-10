@@ -1,0 +1,354 @@
+{
+ "sample_mflix": {
+  "db_id": "sample_mflix",
+  "entities": {
+   "movies": [
+    {
+     "path": "title",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "rated",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "type",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "poster",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "lastupdated",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "awards.text",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "imdb.id",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.production",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.website",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.consensus",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.boxOffice",
+     "dtype": "string",
+     "array": false,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "plot",
+     "dtype": "string",
+     "array": false,
+     "text": true,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "fullplot",
+     "dtype": "string",
+     "array": false,
+     "text": true,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "cast",
+     "dtype": "string",
+     "array": true,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "directors",
+     "dtype": "string",
+     "array": true,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "writers",
+     "dtype": "string",
+     "array": true,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "genres",
+     "dtype": "string",
+     "array": true,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "countries",
+     "dtype": "string",
+     "array": true,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "languages",
+     "dtype": "string",
+     "array": true,
+     "text": false,
+     "keyword": true,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "year",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "runtime",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "num_mflix_comments",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "metacritic",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "awards.wins",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "awards.nominations",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "imdb.rating",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "imdb.votes",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.viewer.rating",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.viewer.numReviews",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.viewer.meter",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.critic.rating",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.critic.numReviews",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.critic.meter",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.fresh",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.rotten",
+     "dtype": "number",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "released",
+     "dtype": "date",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.lastUpdated",
+     "dtype": "date",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    },
+    {
+     "path": "tomatoes.dvd",
+     "dtype": "date",
+     "array": false,
+     "text": false,
+     "keyword": false,
+     "keyword_subfield": null,
+     "es_nested": null
+    }
+   ]
+  },
+  "relations": [],
+  "foreign_keys": [],
+  "namespace": ""
+ }
+}

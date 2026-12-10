@@ -105,7 +105,9 @@ def query_to_cond(q: dict | None, schema: Schema | None = None, index: str | Non
     if kind == "wildcard":
         return _wildcard_pred(ref, str(val))
     if kind == "regexp":
-        return Pred(ref, "regex", f"^{val}$")
+        # Lucene regexps are anchored: "x" means the whole term is x
+        from nl2xq.langs.mql_ir import regex_to_pred
+        return regex_to_pred(ref, f"^{val}$")
     raise UnsupportedQuery(f"es: query type {kind}")
 
 
@@ -118,6 +120,8 @@ def _num(s: str) -> Any:
 
 
 def es_to_ir(q: ESQuery, schema: Schema | None = None) -> Plan:
+    if not q.index and schema is not None and len(schema.entities) == 1:
+        q = ESQuery(next(iter(schema.entities)), q.endpoint, q.body)  # bare body
     if not q.index or "," in q.index:
         raise UnsupportedQuery("es: query must target exactly one index")
     b = q.body
@@ -128,8 +132,9 @@ def es_to_ir(q: ESQuery, schema: Schema | None = None) -> Plan:
         return plan
     aggs = b.get("aggs") or b.get("aggregations")
     if aggs:
-        if b.get("size", 10) != 0:
-            raise UnsupportedQuery("es: hits and aggregations in one request")
+        # hits returned alongside aggregations (no ``size: 0``) are treated as
+        # incidental: the answer is read from the aggregations, as
+        # ``response_to_rows`` does
         _aggs_to_plan(aggs, plan)
         return plan
     if b.get("size") == 0:

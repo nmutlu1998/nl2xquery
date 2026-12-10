@@ -257,10 +257,13 @@ class ElasticsearchExecutor(Executor):
     """Runs queries on a live cluster. ``index_map`` maps (db_id, index) to a
     physical index name (default ``f"{db_id}__{index}"`` if ``prefix_db``)."""
 
-    def __init__(self, client: Any, prefix_db: bool = False, max_rows: int = 10000):
+    def __init__(self, client: Any, prefix_db: bool = False, max_rows: int = 10000,
+                 default_index: str | None = None):
         self.client, self.prefix_db, self.max_rows = client, prefix_db, max_rows
+        self.default_index = default_index  # used for bare request bodies
 
     def physical(self, db_id: str, index: str | None) -> str:
+        index = index or self.default_index
         if not index:
             raise QueryError("es: query has no index")
         return f"{db_id}__{index}" if self.prefix_db else index

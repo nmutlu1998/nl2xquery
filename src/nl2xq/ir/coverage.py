@@ -31,6 +31,7 @@ class CoverageRecord:
     roundtrip: bool = False
     rendered: str = ""
     faithful: bool | None = None
+    category: str = ""
 
 
 def primary_bucket(kinds: set[str]) -> str:
@@ -51,7 +52,7 @@ def coverage_record(ex: Example, schema: Schema | None, executor: Executor | Non
         bucket = primary_bucket(ad.structural_kinds(ex.query, schema))
     except QueryError:
         bucket = "unparsable"
-    rec = CoverageRecord(ex.id, bucket, False)
+    rec = CoverageRecord(ex.id, bucket, False, category=str(ex.meta.get("category") or ""))
     try:
         plan = ad.to_ir(ex.query, schema)
     except UnsupportedQuery as e:
@@ -97,8 +98,13 @@ def summarize(recs: list[CoverageRecord]) -> dict[str, Any]:
     by_bucket: dict[str, list[CoverageRecord]] = defaultdict(list)
     for r in recs:
         by_bucket[r.bucket].append(r)
+    by_cat: dict[str, list[CoverageRecord]] = defaultdict(list)
+    for r in recs:
+        if r.category:
+            by_cat[r.category].append(r)
     reasons = Counter(r.reason for r in recs if r.reason)
     return {"overall": stats(recs),
             "by_bucket": {b: stats(rs) for b, rs in sorted(by_bucket.items())},
+            "by_category": {c: stats(rs) for c, rs in sorted(by_cat.items())},
             "unsupported_reasons": dict(reasons.most_common(30)),
             "records": [asdict(r) for r in recs]}

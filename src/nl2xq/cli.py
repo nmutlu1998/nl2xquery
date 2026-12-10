@@ -19,12 +19,16 @@ def _dump(obj, path: str | None) -> None:
 def cmd_load(a):
     from nl2xq.data.examples import save_examples
     from nl2xq.data.loaders import load_es_m2q2, load_m2q2, load_text2cypher
+    from nl2xq.data.examples import load_examples
     if a.dataset == "m2q2":
-        exs, schemas = load_m2q2(a.input), {}
+        exs, schemas = load_m2q2(a.input, a.db_id, a.id_prefix or "m2q2-"), {}
     elif a.dataset == "es":
-        exs, schemas = load_es_m2q2(a.input), {}
+        mql = load_examples(a.pair_with) if a.pair_with else None
+        exs, schemas = load_es_m2q2(a.input, a.db_id, mql, a.id_prefix or "es-"), {}
+        if mql:
+            print(f"paired with MQL by question: {sum(1 for e in exs if e.meta.get('mql_id'))}/{len(exs)}")
     else:
-        exs, schemas = load_text2cypher(a.input)
+        exs, schemas = load_text2cypher(a.input, a.alias_source, a.id_prefix or "t2c-")
     save_examples(a.output, exs)
     if schemas and a.schemas_out:
         _dump({k: v.to_dict() for k, v in schemas.items()}, a.schemas_out)
@@ -57,6 +61,17 @@ def cmd_split(a):
     print(json.dumps(rep, indent=2))
 
 
+def cmd_decontaminate(a):
+    from nl2xq.data.examples import load_examples, save_examples
+    from nl2xq.data.split import decontaminate, leakage_report
+    train, test = load_examples(a.train), load_examples(a.test)
+    kept, rep = decontaminate(train, test, a.level)
+    save_examples(a.output, kept)
+    rep["leakage_after"] = leakage_report({"train": kept, "test": test})
+    _dump(rep, a.report)
+    print(json.dumps(rep, indent=2))
+
+
 def cmd_audit(a):
     from nl2xq.data.audit_cypher import audit, clean, export_manual_sample
     from nl2xq.data.examples import load_examples, save_examples
@@ -74,6 +89,15 @@ def cmd_audit(a):
     _dump(res.summary(len(exs)), a.report)
 
 
+def cmd_lint_es(a):
+    from nl2xq.data.examples import load_examples
+    from nl2xq.data.schema import load_schemas
+    from nl2xq.data.validate_es import lint_report
+    rep = lint_report(load_examples(a.input), load_schemas(a.schemas) if a.schemas else {})
+    _dump(rep, a.report)
+    print(json.dumps(rep["flag_counts"], indent=2))
+
+
 def cmd_validate_es(a):
     from nl2xq.data.examples import load_examples
     from nl2xq.data.schema import load_schemas
@@ -84,10 +108,15 @@ def cmd_validate_es(a):
     if a.es_host:
         from elasticsearch import Elasticsearch
         from nl2xq.langs.es import ElasticsearchExecutor
-        es_exec = ElasticsearchExecutor(Elasticsearch(a.es_host), a.prefix_db)
+        es_exec = ElasticsearchExecutor(Elasticsearch(a.es_host), a.prefix_db,
+                                        default_index=a.default_index)
     else:
         from nl2xq.langs.es_engine import InMemoryES, InMemoryESExecutor
-        es_exec = InMemoryESExecutor(InMemoryES(load_documents(a.docs), schemas))
+        es_exec = InMemoryESExecutor(InMemoryES(load_documents(a.docs), schemas), a.default_index)
+    from nl2xq.data.loaders import pair_by_question
+    n = pair_by_question(es_exs, mql_exs)
+    if n:
+        print(f"paired {n} ES examples with MQL by question text")
     if a.mongo_uri:
         import pymongo
         mql_exec = MongoExecutor(pymongo.MongoClient(a.mongo_uri))
@@ -183,6 +212,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("input")
     p.add_argument("output")
     p.add_argument("--schemas-out")
+    p.add_argument("--id-prefix", help="example id prefix (use distinct ones for train/test files)")
+    p.add_argument("--db-id", help="database id for rows without one (e.g. sample_mflix)")
+    p.add_argument("--pair-with", help="es: MQL examples jsonl to pair with by question text")
+    p.add_argument("--alias-source", help="text2cypher: original release file with "
+                   "database_reference_alias, to recover aliases by (question, cypher)")
     p.set_defaults(fn=cmd_load)
 
     p = sub.add_parser("infer-schema", help="schema from documents dir or ES mappings")
@@ -214,6 +248,21 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--seed", type=int, default=0)
     p.set_defaults(fn=cmd_audit)
 
+    p = sub.add_parser("decontaminate", help="drop train examples overlapping a fixed test set")
+    p.add_argument("--train", required=True)
+    p.add_argument("--test", required=True)
+    p.add_argument("--output", required=True)
+    p.add_argument("--level", default="skeleton",
+                   choices=["question", "query", "skeleton", "coarse_skeleton"])
+    p.add_argument("--report")
+    p.set_defaults(fn=cmd_decontaminate)
+
+    p = sub.add_parser("lint-es", help="static checks of ES gold queries (no cluster needed)")
+    p.add_argument("input")
+    p.add_argument("--schemas")
+    p.add_argument("--report")
+    p.set_defaults(fn=cmd_lint_es)
+
     p = sub.add_parser("validate-es", help="ES vs MQL execution agreement")
     p.add_argument("--es", required=True)
     p.add_argument("--mql", required=True)
@@ -223,6 +272,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--prefix-db", action="store_true")
     p.add_argument("--mongo-uri")
     p.add_argument("--report")
+    p.add_argument("--default-index", help="index for bare request bodies (e.g. movies)")
     p.set_defaults(fn=cmd_validate_es)
 
     p = sub.add_parser("coverage", help="plan-grammar coverage")

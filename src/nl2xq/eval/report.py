@@ -35,13 +35,14 @@ def learning_curves(runs) -> dict[str, dict[str, dict[str, float]]]:
             for m, ks in runs.items()}
 
 
-def bucket_table(runs) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
+def bucket_table(runs, key: str = "by_bucket") -> dict[str, dict[str, dict[str, dict[str, float]]]]:
+    """Per-method, per-k accuracy over structural buckets (or ``key="by_category"``)."""
     out: dict = defaultdict(dict)
     for m, ks in runs.items():
         for k, seeds in ks.items():
             buckets: dict[str, list[float]] = defaultdict(list)
             for s in seeds.values():
-                for b, v in s["metrics"]["by_bucket"].items():
+                for b, v in s["metrics"].get(key, {}).items():
                     buckets[b].append(v["ex_acc"])
             out[m][k] = {b: seed_stats(v) for b, v in buckets.items()}
     return out
@@ -114,15 +115,18 @@ def markdown(root: str | Path, reference: str | None = None) -> str:
              "|---|" + "---|" * len(all_k)]
     for m, ks in curves.items():
         lines.append(f"| {m} | " + " | ".join(fmt_pct(ks[k]) if k in ks else "–" for k in all_k) + " |")
-    bt = bucket_table(runs)
-    buckets = sorted({b for m in bt.values() for k in m.values() for b in k})
-    for k in all_k:
-        lines += ["", f"## Structural buckets, k={k}", "",
-                  "| method | " + " | ".join(buckets) + " |", "|---|" + "---|" * len(buckets)]
-        for m in bt:
-            if k in bt[m]:
-                lines.append(f"| {m} | " + " | ".join(fmt_pct(bt[m][k][b]) if b in bt[m][k] else "–"
-                                                     for b in buckets) + " |")
+    for key, title in (("by_bucket", "Structural buckets"), ("by_category", "Dataset categories")):
+        bt = bucket_table(runs, key)
+        buckets = sorted({b for m in bt.values() for k in m.values() for b in k})
+        if not buckets:
+            continue
+        for k in all_k:
+            lines += ["", f"## {title}, k={k}", "",
+                      "| method | " + " | ".join(buckets) + " |", "|---|" + "---|" * len(buckets)]
+            for m in bt:
+                if k in bt[m]:
+                    lines.append(f"| {m} | " + " | ".join(fmt_pct(bt[m][k][b]) if b in bt[m][k] else "–"
+                                                         for b in buckets) + " |")
     if reference:
         sig = significance(runs, reference)
         lines += ["", f"## {reference} vs. others", "",

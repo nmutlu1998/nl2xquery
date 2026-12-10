@@ -142,6 +142,49 @@ bootstrap güven aralığı, iki aşamalı yöntemler için plan / grounding / g
 
 `configs/sparql_k50.json`: 50 örnekli eğitim seti, `data/rdf/<db_id>.ttl` grafikleri, rdflib ile yürütme.
 
+## Değerlendirme test setleri (MQL / ES / Cypher, 700'er örnek)
+
+Test setleri `category,question,<sorgu>` biçiminde CSV'dir (Cypher'da ek olarak
+`schema`). Her birinde 7 kategori × 100 örnek vardır; kategori her örneğin
+`meta.category` alanına taşınır ve hem kapsama hem execution accuracy raporlarında
+ayrı tablo olarak verilir. Model: Qwen2.5-Coder-7B-Instruct (`configs/*_main.json`).
+
+```bash
+nl2xq load m2q2 data/raw/mql_test_set.csv data/processed/mql_test.jsonl \
+    --db-id sample_mflix --id-prefix mql-test-
+nl2xq load es data/raw/es_test_set.csv data/processed/es_test.jsonl \
+    --db-id sample_mflix --id-prefix es-test- --pair-with data/processed/mql_test.jsonl
+nl2xq load text2cypher data/raw/cypher_test_set.csv data/processed/cypher_test.jsonl \
+    --id-prefix t2c-test- --schemas-out data/processed/cypher_schemas.json \
+    --alias-source <orijinal Text2Cypher test parquet>   # Neo4j demo veritabanı adları için
+
+# eğitim verisini sabit test setine karşı temizle (rapor her seviyede kalan örnek sayısını verir)
+nl2xq decontaminate --train data/processed/mql_train_raw.jsonl --test data/processed/mql_test.jsonl \
+    --output data/processed/mql_train.jsonl --level skeleton --report outputs/decon_mql.json
+
+nl2xq coverage data/processed/mql_test.jsonl --schemas resources/schemas/sample_mflix.json
+nl2xq lint-es data/processed/es_test.jsonl --schemas resources/schemas/sample_mflix.json
+nl2xq audit-cypher data/processed/cypher_test.jsonl --schemas data/processed/cypher_schemas.json \
+    --clean-out outputs/audit/cypher_test_clean.jsonl --report outputs/audit/cypher_test_audit.json
+```
+
+Notlar:
+
+* `resources/schemas/sample_mflix.json`: `movies` koleksiyonunun şeması (diziler:
+  `cast, directors, writers, genres, countries, languages`; gömülü yollar:
+  `imdb.*, tomatoes.*, awards.*`). ES tarafında string alanlar `keyword` kabul
+  edilir (gold sorgular `title`/`directors` üzerinde `term` kullanıyor), `plot` ve
+  `fullplot` `text`. Kendi ES mapping'in farklıysa `nl2xq infer-schema --es-mappings`
+  ile üret.
+* ES gold sorguları index içermeyen çıplak gövdelerdir: şemada tek entity varsa o
+  index varsayılır, yürütücülere `"default_index": "movies"` verilir.
+* MQL ve ES test setleri aynı örnekler değildir; soru metni üzerinden 221 çift
+  eşleşir. Eşleşen ve ayrıştırılabilen 220 çiftin hepsinde iki dilin gold sorgusu
+  aynı plana çevrilir.
+* Cypher setinde veritabanı adı (`database_reference_alias`) yok; execution için
+  `--alias-source` ile orijinal Text2Cypher dosyasından eşleştirilir. Yürütücü
+  `"demo_aliases": true` ile demo sunucusundaki her veritabanına kendi adıyla bağlanır.
+
 ## Notlar / bilinçli tasarım kararları
 
 * Plan IR'ında alan yolları mantıksaldır (`cast.name`, `Person.name`); dizi/nested/ilişki bilgisi yalnızca

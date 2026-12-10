@@ -1,0 +1,154 @@
+"""Formats found in the evaluation sets (M2Q2-style MQL CSV, bare-body ES CSV,
+Text2Cypher CSV with heterogeneous schema texts)."""
+import json
+
+from nl2xq.data.examples import Example
+from nl2xq.data.loaders import load_es_m2q2, load_m2q2, load_text2cypher, pair_by_question
+from nl2xq.data.schema import Entity, Field, Schema, from_neo4j_text
+from nl2xq.data.split import decontaminate
+from nl2xq.data.validate_es import lint_es
+from nl2xq.eval.metrics import EvalRecord, summarize
+from nl2xq.ir.plan import plans_equal
+from nl2xq.langs.base import get_adapter
+
+
+def mflix() -> Schema:
+    s = Schema("sample_mflix")
+    e = Entity("movies")
+    for p in ("title", "year", "runtime", "imdb.rating"):
+        e.add(Field(p, "number" if p != "title" else "string", keyword=p == "title"))
+    for p in ("cast", "directors", "writers", "genres"):
+        e.add(Field(p, array=True, keyword=True))
+    e.add(Field("plot", text=True))
+    s.entities["movies"] = e
+    return s
+
+
+PAIRS = [
+    ('db.movies.aggregate([{"$match": {"directors": "Eric Rohmer"}}, '
+     '{"$group": {"_id": "null", "avgRating": {"$avg": "$imdb.rating"}}}])',
+     '{"query":{"term":{"directors":"Eric Rohmer"}},"size":0,'
+     '"aggregations":{"avgRating":{"avg":{"field":"imdb.rating"}}}}'),
+    ('db.movies.aggregate([{"$match": {"directors": "Wes Anderson"}}, {"$unwind": "$cast"}, '
+     '{"$group": {"_id": "$cast", "count": {"$sum": 1}}}, {"$sort": {"count": -1}}, {"$limit": 1}])',
+     '{"query":{"term":{"directors":"Wes Anderson"}},"aggregations":{"group_by_cast":{"terms":'
+     '{"field":"cast","order":{"_count":"desc"},"size":1},"aggregations":{}}}}'),
+    ('db.movies.aggregate([{"$match": {"title": "City Streets"}}, {"$project": {"_id": 0, "writers": '
+     '{"$filter": {"input": "$writers", "as": "w", "cond": {"$regexMatch": {"input": "$$w", '
+     '"regex": "screenplay", "options": "i"}}}}}}])',
+     '{"query":{"bool":{"must":[{"term":{"title":"City Streets"}},{"regexp":{"writers":'
+     '{"value":".*screenplay.*","case_insensitive":true}}}]}},"_source":["writers"]}'),
+]
+
+
+def test_mql_and_bare_es_bodies_give_the_same_plan():
+    s = mflix()
+    for mql, es in PAIRS:
+        pm = get_adapter("mql").to_ir(mql, s)
+        pe = get_adapter("es").to_ir(es, s)
+        assert plans_equal(pm, pe, implicit_count=True), (pm.to_text(), pe.to_text())
+        # and both round-trip through their renderers
+        for lang, p in (("mql", pm), ("es", pe)):
+            ad = get_adapter(lang)
+            assert plans_equal(p, ad.to_ir(ad.render(p, s), s), implicit_count=lang == "es")
+
+
+def test_constant_group_key_is_a_global_aggregate():
+    p = get_adapter("mql").to_ir(PAIRS[0][0], mflix())
+    assert p.group_by == [] and "AVG" in p.to_text()
+
+
+def test_lint_es_flags():
+    def flags(q):
+        return lint_es(Example("x", "q", q, "es", "sample_mflix"), mflix())
+    assert "regexp_literal" in flags('{"query":{"regexp":{"writers":{"value":"screenplay"}}}}')
+    assert "regexp_literal" not in flags('{"query":{"regexp":{"writers":{"value":".*screenplay.*"}}}}')
+    assert "terms_default_size" in flags('{"size":0,"aggs":{"y":{"terms":{"field":"year"}}}}')
+    assert "hits_with_aggs" in flags('{"aggs":{"y":{"terms":{"field":"year","size":5}}}}')
+    assert "term_on_text" in flags('{"query":{"term":{"plot":"war"}}}')
+    assert flags("{not json") == ["parse_error"]
+
+
+def test_csv_loaders_categories_and_pairing(tmp_path):
+    m = tmp_path / "m.csv"
+    m.write_text("﻿category,question,query\n"
+                 'filtering,Who directed Heat?,"db.movies.find({""title"": ""Heat""}, {""directors"": 1})"\n',
+                 encoding="utf-8")
+    e = tmp_path / "e.csv"
+    e.write_text("﻿category,question,es_query\n"
+                 'filtering,who directed heat,"{""query"":{""term"":{""title"":""Heat""}},""_source"":[""directors""]}"\n'
+                 'grouping,Other?,"{""query"":{""match_all"":{}}}"\n', encoding="utf-8")
+    mql = load_m2q2(m, "sample_mflix", prefix="mql-test-")
+    assert mql[0].id == "mql-test-0" and mql[0].db_id == "sample_mflix"
+    assert mql[0].meta["category"] == "filtering"
+    es = load_es_m2q2(e, "sample_mflix", mql, prefix="es-test-")
+    assert es[0].meta["mql_id"] == "mql-test-0" and "mql_id" not in es[1].meta
+    assert pair_by_question(es, mql) == 0  # already paired
+
+
+def test_text2cypher_alias_recovery(tmp_path):
+    test = tmp_path / "t.csv"
+    test.write_text("category,question,cypher,schema\n"
+                    'filtering,How many movies?,MATCH (m:Movie) RETURN count(m),"Movie {title: STRING}"\n')
+    orig = tmp_path / "orig.jsonl"
+    orig.write_text(json.dumps({"question": "How many movies?", "cypher": "MATCH (m:Movie) RETURN count(m)",
+                                "database_reference_alias": "neo4jlabs_demo_db_movies"}) + "\n")
+    exs, _ = load_text2cypher(test, orig)
+    assert exs[0].db_id == "neo4jlabs_demo_db_movies" and exs[0].meta["category"] == "filtering"
+    exs, _ = load_text2cypher(test)
+    assert exs[0].db_id.startswith("schema-")
+
+
+def test_neo4j_schema_text_formats():
+    s = from_neo4j_text("a", "Relevant node labels and their properties (with datatypes) are:\n"
+                             "Article {article_id: INTEGER}\nJournal {}\n\nRelevant relationships are:\n"
+                             "{'start': Article, 'type': PUBLISHED_IN, 'end': Journal }\n\n"
+                             "Relevant relationship properties (with datatypes) are:\nPUBLISHED_IN {meta: STRING}")
+    assert [(r.source, r.type, r.target) for r in s.relations] == [("Article", "PUBLISHED_IN", "Journal")]
+    assert "meta" in s.relations[0].fields and "article_id" in s.entities["Article"].fields
+
+    s = from_neo4j_text("b", "(:Person{label:'Person',id:string,role:string})-[:HAS_SKILL{}]->"
+                             "(:Skill{label:'Skill',name:string})")
+    assert set(s.entities) == {"Person", "Skill"} and "role" in s.entities["Person"].fields
+    assert s.relations[0].type == "HAS_SKILL"
+
+    s = from_neo4j_text("c", 'Node properties are the following: ":Entity {name: STRING, node_id: INTEGER},'
+                             ':Officer {name: STRING}" Relationship properties are the following: '
+                             '":officer_of {link: STRING}" The relationships are the following: '
+                             '"(:Officer)-[:officer_of]->(:Entity)"')
+    assert set(s.entities) == {"Entity", "Officer"}
+    assert s.relations[0].fields.keys() == {"link"}
+
+    s = from_neo4j_text("d", "Node properties:\n- **Movie**\n  - `title`: STRING\n"
+                             "Relationship properties:\n- **RATED**\n  - `rating: FLOAT` Example: \"5.0\"\n"
+                             "The relationships:\n(:User)-[:RATED]->(:Movie)")
+    assert s.relations[0].fields["rating"].dtype == "number"
+
+    meta = {"Enzyme": {"type": "node", "properties": {"name": {"type": "STRING"}},
+                       "relationships": {"INTERACTS_WITH": {"direction": "in", "labels": ["Medicine"],
+                                                            "properties": {}}}},
+            "Medicine": {"type": "node", "properties": {"name": {"type": "STRING"}}, "relationships": {}}}
+    s = from_neo4j_text("e", json.dumps(meta))
+    assert [(r.source, r.type, r.target) for r in s.relations] == [("Medicine", "INTERACTS_WITH", "Enzyme")]
+
+
+def test_decontaminate_levels():
+    q = 'db.movies.find({"title": "%s"})'
+    test = [Example("t0", "Plot of Heat?", q % "Heat", "mql")]
+    train = [Example("a", "plot of heat", q % "Alien", "mql"),       # same question
+             Example("b", "Year of Heat?", q % "Heat", "mql"),       # same query
+             Example("c", "Plot of Alien?", q % "Alien", "mql"),     # same skeleton
+             Example("d", "Count movies", 'db.movies.countDocuments({})', "mql")]
+    kept, rep = decontaminate(train, test, "question")
+    assert [e.id for e in kept] == ["b", "c", "d"]
+    assert rep["kept_if"] == {"question": 3, "query": 2, "skeleton": 1, "coarse_skeleton": 1}
+    kept, _ = decontaminate(train, test, "skeleton")
+    assert [e.id for e in kept] == ["d"]
+
+
+def test_summary_by_category():
+    recs = [EvalRecord("1", "flat", [], True, True, True, True, category="filtering"),
+            EvalRecord("2", "flat", [], False, False, True, True, category="filtering"),
+            EvalRecord("3", "array", [], True, True, True, True, category="grouping")]
+    s = summarize(recs)
+    assert s["by_category"] == {"filtering": {"n": 2, "ex_acc": 0.5}, "grouping": {"n": 1, "ex_acc": 1.0}}

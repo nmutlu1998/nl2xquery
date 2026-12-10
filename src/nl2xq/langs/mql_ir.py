@@ -119,6 +119,27 @@ def _projection(proj: dict | None, lookups: dict[str, str]) -> list[Expr]:
     return [_ref(k, lookups) for k in inc]
 
 
+
+
+_FCMP = {"$eq": "eq", "$ne": "ne", "$gt": "gt", "$gte": "gte", "$lt": "lt", "$lte": "lte"}
+
+
+def _array_filter(spec: dict, lookups: dict[str, str]) -> tuple[FieldRef, Cond]:
+    inp, var, cond = spec.get("input"), "$$" + spec.get("as", "this"), spec.get("cond")
+    if not (isinstance(inp, str) and inp.startswith("$") and isinstance(cond, dict) and len(cond) == 1):
+        raise UnsupportedQuery("mql: computed $filter")
+    ref = _ref(inp[1:], lookups)
+    (op, arg), = cond.items()
+    if op == "$regexMatch" and isinstance(arg, dict) and arg.get("input") == var \
+            and isinstance(arg.get("regex"), (str, re.Pattern)):
+        rx = arg["regex"]
+        return ref, regex_to_pred(ref, rx.pattern if isinstance(rx, re.Pattern) else rx)
+    if op in _FCMP and isinstance(arg, list) and len(arg) == 2 and arg[0] == var \
+            and not isinstance(arg[1], (dict, list)):
+        return ref, Pred(ref, _FCMP[op], arg[1])
+    raise UnsupportedQuery("mql: computed $filter")
+
+
 def _sort(sort: dict, alias: dict[str, Expr], lookups: dict[str, str]) -> list[OrderItem]:
     out = []
     for k, d in sort.items():
@@ -200,8 +221,9 @@ def _pipeline(q: MQLQuery, plan: Plan) -> Plan:
                     r = _ref(v[1:], lookups)
                     plan.group_by.append(r)
                     alias[f"_id.{k}"] = r
-            elif gid is not None:
-                raise UnsupportedQuery("mql: constant group key")
+            elif isinstance(gid, (list, dict)):
+                raise UnsupportedQuery("mql: computed group key")
+            # any other constant key (null, "null", 1, ...) = one global group
             plan.select = list(plan.group_by)
             for k, v in body.items():
                 if k == "_id":
@@ -251,6 +273,13 @@ def _pipeline(q: MQLQuery, plan: Plan) -> Plan:
                 elif isinstance(v, str) and v.startswith("$") and not grouped:
                     alias[k] = _ref(v[1:], lookups)
                     sel.append(alias[k])
+                elif isinstance(v, dict) and set(v) == {"$filter"} and not grouped:
+                    # element filter on an array field: intent = select the array
+                    # elements that satisfy the condition (element-level WHERE)
+                    ref, cond = _array_filter(v["$filter"], lookups)
+                    plan.where = conj(plan.where, cond)
+                    alias[k] = ref
+                    sel.append(ref)
                 else:
                     raise UnsupportedQuery("mql: computed $project")
             if sel:

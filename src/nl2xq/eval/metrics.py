@@ -23,6 +23,7 @@ class EvalRecord:
     pred_exec_ok: bool
     gold_exec_ok: bool
     error: str = ""
+    category: str = ""           # dataset-provided category (meta["category"])
 
 
 def structural_kinds(ex: Example, schema: Schema | None) -> set[str]:
@@ -72,6 +73,8 @@ def evaluate(examples: list[Example], preds: Iterable[Prediction], executor: Exe
         lenient = results_match(g.rows, r.rows, ordered, True)
         strict = lenient and results_match(g.rows, r.rows, ordered, False)
         out.append(EvalRecord(ex.id, bucket, sorted(kinds), lenient, strict, True, True))
+    for rec, ex in zip(out, examples):
+        rec.category = str(ex.meta.get("category") or "")
     return out
 
 
@@ -81,8 +84,11 @@ def summarize(records: list[EvalRecord]) -> dict[str, Any]:
 
     by_b: dict[str, list[EvalRecord]] = defaultdict(list)
     by_k: dict[str, list[EvalRecord]] = defaultdict(list)
+    by_c: dict[str, list[EvalRecord]] = defaultdict(list)
     for r in records:
         by_b[r.bucket].append(r)
+        if r.category:
+            by_c[r.category].append(r)
         for k in r.kinds:
             by_k[k].append(r)
     valid = [r for r in records if r.gold_exec_ok]
@@ -94,6 +100,8 @@ def summarize(records: list[EvalRecord]) -> dict[str, Any]:
                       for b, rs in sorted(by_b.items())},
         "by_kind": {k: {"n": len(rs), "ex_acc": acc([r for r in rs if r.gold_exec_ok])}
                     for k, rs in sorted(by_k.items())},
+        "by_category": {c: {"n": len(rs), "ex_acc": acc([r for r in rs if r.gold_exec_ok])}
+                        for c, rs in sorted(by_c.items())},
     }
 
 
