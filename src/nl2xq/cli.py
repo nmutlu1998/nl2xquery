@@ -183,6 +183,11 @@ def cmd_sql_corpus(a):
         stats["cot"] = generate_cots(exs, schemas, make_client(json.loads(a.teacher)))
     save_examples(a.output, [e for e in exs if e.meta.get("gold_plan")])
     _dump({k: v.to_dict() for k, v in schemas.items()}, a.schemas_out)
+    if a.pool_out:   # BM25 few-shot pool for the SQL-pivot baseline
+        from nl2xq.data.examples import write_jsonl
+        from nl2xq.llm.prompts import sql_view
+        write_jsonl(a.pool_out, [{"question": e.question, "tables": sql_view(schemas[e.db_id]), "sql": e.query}
+                                 for e in exs if e.db_id in schemas and e.id.startswith("spider-")])
     print(json.dumps(stats, indent=2))
 
 
@@ -310,6 +315,8 @@ def main(argv: list[str] | None = None) -> None:
                                      '"cache_dir": "data/cache/cot"}')
     p.add_argument("--cot-files", help="directory or glob of pre-computed structured CoT shards "
                                         "(structured_cot_train_spider.*.csv, comma separated)")
+    p.add_argument("--pool-out", help="also write the Spider few-shot pool for sql_pivot "
+                                       "(e.g. data/sql/spider_pool.jsonl)")
     p.add_argument("--reject-sql-cots", action="store_true",
                    help="drop shard traces that contain SQL keywords (default: keep and count)")
     p.add_argument("--output", required=True)

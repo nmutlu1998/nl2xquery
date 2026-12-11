@@ -119,7 +119,8 @@ olmayan örnekleri doldurur.
 
 ```bash
 nl2xq sql-corpus --spider data/raw/spider --cot-files data/raw/cot \
-    --output data/sql/plans.jsonl --schemas-out data/sql/schemas.json
+    --output data/sql/plans.jsonl --schemas-out data/sql/schemas.json \
+    --pool-out data/sql/spider_pool.jsonl   # SQL-pivot baseline'in few-shot havuzu
 ```
 
 ```bash
