@@ -204,6 +204,11 @@ Notlar:
   `functional_partial_schema` ("functional cypher" sentetik satırları: şema yalnızca
   sorgunun kullandığı bir iki özelliği listeler, çalıştırılacak veritabanı yoktur).
   Test setinde sırasıyla 46 ve 174 satır.
+* Tam veri her hedef dil için bir klasördür: kategori başına bir dosya
+  (`aggregation.csv, filtering.csv, grouping.csv, multi_operation.csv,
+  projection.csv, relationship_joins.csv, sorting_limits.csv`, DeepSeek ile
+  etiketlenmiş). `nl2xq load` dosya yerine bu klasörü alır; kategori dosya adından
+  gelir, id'ler `<önek><kategori>-<satır>` biçimindedir.
 * Temizlik kategorileri eşit olmayan biçimde küçültür. `nl2xq refill-test` her
   kategoriyi eğitim havuzundan taşınan satırlarla yeniden `--target` (100) satıra
   tamamlar ve taşınan satırları eğitim havuzundan çıkarır. Eğitim satırlarında

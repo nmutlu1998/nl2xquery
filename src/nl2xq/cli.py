@@ -30,6 +30,13 @@ def cmd_load(a):
     else:
         exs, schemas = load_text2cypher(a.input, a.alias_source, a.id_prefix or "t2c-")
     save_examples(a.output, exs)
+    if Path(a.input).is_dir():
+        from collections import Counter
+        from nl2xq.data.loaders import read_category_dir
+        print("per category:", dict(sorted(Counter(e.meta.get("category") for e in exs).items())))
+        if getattr(read_category_dir, "conflicts", 0):
+            print(f"note: {read_category_dir.conflicts} rows had a category column that differs "
+                  "from their file name; the file name was used")
     if schemas and a.schemas_out:
         _dump({k: v.to_dict() for k, v in schemas.items()}, a.schemas_out)
     print(f"{len(exs)} examples -> {a.output}")
@@ -250,7 +257,8 @@ def main(argv: list[str] | None = None) -> None:
 
     p = sub.add_parser("load", help="normalise a raw dataset to examples jsonl")
     p.add_argument("dataset", choices=["m2q2", "es", "text2cypher"])
-    p.add_argument("input")
+    p.add_argument("input", help="a file, or a directory with one file per category "
+                                 "(aggregation.csv, filtering.csv, ...)")
     p.add_argument("output")
     p.add_argument("--schemas-out")
     p.add_argument("--id-prefix", help="example id prefix (use distinct ones for train/test files)")

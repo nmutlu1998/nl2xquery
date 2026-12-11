@@ -177,3 +177,28 @@ def test_schema_issue_flags_are_hard_and_dropped(tmp_path):
     kept = clean(exs, res)
     assert [e.question for e in kept] == ["Titles?"]
     assert res.summary(3)["flag_counts"]["schema_fewshot"] == 1
+
+
+def test_category_directory_loading(tmp_path):
+    import pytest
+    from nl2xq.data.loaders import read_category_dir
+    d = tmp_path / "cypher_full"
+    d.mkdir()
+    (d / "filtering.csv").write_text(
+        "question,cypher,schema\nMovies of 1999?,MATCH (m:Movie {year: 1999}) RETURN m.title,"
+        "\"Movie {title: STRING, year: INTEGER}\"\n", encoding="utf-8-sig")
+    (d / "grouping.csv").write_text(
+        "category,question,cypher,schema\nfiltering,Movies per year?,"
+        "\"MATCH (m:Movie) RETURN m.year, count(*)\",\"Movie {title: STRING, year: INTEGER}\"\n")
+    exs, schemas = load_text2cypher(d, prefix="t2c-full-")
+    assert [(e.id, e.meta["category"]) for e in exs] == [("t2c-full-filtering-0", "filtering"),
+                                                          ("t2c-full-grouping-0", "grouping")]
+    assert read_category_dir.conflicts == 1 and schemas
+    m = tmp_path / "mql_full"
+    m.mkdir()
+    (m / "projection.csv").write_text('question,query\nTitles?,"db.movies.find({}, {""title"": 1})"\n')
+    mql = load_m2q2(m, "sample_mflix", prefix="mql-full-")
+    assert mql[0].id == "mql-full-projection-0" and mql[0].meta["category"] == "projection"
+    (m / "notes.csv").write_text("x\n")
+    with pytest.raises(ValueError, match="not categories"):
+        load_m2q2(m)

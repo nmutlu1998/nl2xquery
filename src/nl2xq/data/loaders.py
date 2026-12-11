@@ -26,8 +26,45 @@ QUERY_KEYS = {
 }
 
 
+CATEGORIES = ("aggregation", "filtering", "grouping", "multi_operation", "projection",
+              "relationship_joins", "sorting_limits")
+
+
+def read_category_dir(path: str | Path) -> list[dict[str, Any]]:
+    """Read a directory with one file per category (``aggregation.csv``,
+    ``filtering.csv``, ...). The file name is the category: it is written to
+    each row's ``category`` (a differing ``category`` column is overridden and
+    counted in ``read_category_dir.conflicts``). Rows without an id get
+    ``<category>-<row>``, which stays stable when files are re-exported."""
+    path = Path(path)
+    files = sorted(f for f in path.iterdir()
+                   if f.is_file() and f.suffix.lower() in (".csv", ".jsonl", ".json", ".parquet")
+                   and not f.name.startswith("."))
+    if not files:
+        raise FileNotFoundError(f"no category files in {path}")
+    unknown = [f.stem for f in files if f.stem not in CATEGORIES]
+    if unknown:
+        raise ValueError(f"{path}: files {unknown} are not categories {list(CATEGORIES)}")
+    rows: list[dict[str, Any]] = []
+    conflicts = 0
+    for f in files:
+        for i, r in enumerate(read_rows(f)):
+            r = dict(r)
+            old = str(r.get("category") or "").strip()
+            if old and old != f.stem:
+                conflicts += 1
+            r["category"] = f.stem
+            if not _first(r, ID_KEYS):
+                r["id"] = f"{f.stem}-{i}"
+            rows.append(r)
+    read_category_dir.conflicts = conflicts  # type: ignore[attr-defined]
+    return rows
+
+
 def read_rows(path: str | Path) -> list[dict[str, Any]]:
     path = Path(path)
+    if path.is_dir():
+        return read_category_dir(path)
     suf = path.suffix.lower()
     if suf == ".jsonl":
         with open(path, encoding="utf-8") as f:
@@ -42,6 +79,7 @@ def read_rows(path: str | Path) -> list[dict[str, Any]]:
             raise ValueError(f"{path}: cannot find example list")
         return data
     if suf == ".csv":
+        csv.field_size_limit(1 << 30)   # Cypher schema texts can be long
         with open(path, encoding="utf-8-sig", newline="") as f:
             return list(csv.DictReader(f))
     if suf == ".parquet":
