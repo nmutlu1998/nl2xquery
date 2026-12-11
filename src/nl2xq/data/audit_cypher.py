@@ -3,7 +3,10 @@
 Automatic checks (per example):
   hard flags (dropped by :func:`clean`):
     parse_error, write_clause, unknown_label, unknown_rel_type, wrong_direction,
-    unknown_property, exec_error, conflicting_duplicate
+    unknown_property, exec_error, conflicting_duplicate,
+    schema_fewshot (schema holds a ``Fewshot`` label with example queries),
+    functional_partial_schema (synthetic "functional cypher" rows whose schema
+    lists only the properties the query uses)
   soft flags (reported, kept):
     literal_not_in_question, limit_mismatch, empty_result, exact_duplicate
 
@@ -26,7 +29,9 @@ from nl2xq.langs.cypher import (CLAUSE_START, Match, NodePat, Path, Projection, 
                                 RelPat, Unwind, cypher_skeleton, parse_cypher, walk_expr)
 
 HARD = {"parse_error", "write_clause", "unknown_label", "unknown_rel_type", "wrong_direction",
-        "unknown_property", "exec_error", "conflicting_duplicate"}
+        "unknown_property", "exec_error", "conflicting_duplicate",
+        "schema_fewshot", "functional_partial_schema"}
+SCHEMA_FLAGS = ("schema_fewshot", "functional_partial_schema")
 SOFT = {"literal_not_in_question", "limit_mismatch", "empty_result", "exact_duplicate"}
 WRITE = {"CREATE", "MERGE", "SET", "DELETE", "DETACH", "REMOVE", "FOREACH", "LOAD"}
 
@@ -146,12 +151,14 @@ def question_k(question: str) -> int | None:
 
 # ------------------------------------------------------------------ audit
 def audit_example(ex: Example, schema: Schema | None) -> tuple[list[str], list[str]]:
-    flags: list[str] = []
+    flags: list[str] = [f for f in ex.meta.get("schema_issues") or [] if f in SCHEMA_FLAGS]
+    if schema is not None and schema.entity("Fewshot") is not None and "schema_fewshot" not in flags:
+        flags.append("schema_fewshot")   # examples loaded before schema_issues existed
     det: list[str] = []
     try:
         clauses = parse_cypher(ex.query)
     except QueryError as e:
-        return ["parse_error"], [str(e)]
+        return flags + ["parse_error"], [str(e)]
     if any(isinstance(c, RawClause) and c.name in WRITE for c in clauses):
         flags.append("write_clause")
     if any(isinstance(c, RawClause) and c.name not in WRITE and c.name in CLAUSE_START for c in clauses):

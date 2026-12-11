@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -123,6 +124,30 @@ def load_es_m2q2(path: str | Path, db_id: str | None = None,
     return exs
 
 
+_FEWSHOT = re.compile(r"\*\*Fewshot\*\*|^\s*:?Fewshot\s*\{|\(:Fewshot\b", re.I | re.M)
+_FUNCTIONAL_PREFIXES = ("graph schema: relevant node labels", "relevant node labels and their properties")
+
+
+def schema_issues(schema_text: str, data_source: str | None = None) -> list[str]:
+    """Schema problems that make a Text2Cypher row unusable for evaluation.
+
+    * ``schema_fewshot`` -- the schema contains a ``Fewshot`` node label whose
+      property values are example questions/Cypher queries (the companies
+      database: Person, Organization, ...): the prompt would leak solutions.
+    * ``functional_partial_schema`` -- the "functional cypher" synthetic rows:
+      the schema lists only the one or two labels/properties used by the query
+      ("Graph schema: Relevant node labels and their properties ..."), not the
+      database, and the rows have no database to run on.
+    """
+    out = []
+    if _FEWSHOT.search(schema_text or ""):
+        out.append("schema_fewshot")
+    if (schema_text or "").lstrip().lower().startswith(_FUNCTIONAL_PREFIXES) \
+            or "functional_cypher" in str(data_source or "").lower():
+        out.append("functional_partial_schema")
+    return out
+
+
 def _alias_index(path: str | Path) -> dict[tuple[str, str], str]:
     idx = {}
     for row in read_rows(path):
@@ -162,5 +187,6 @@ def load_text2cypher(path: str | Path, alias_source: str | Path | None = None,
         exs.append(Example(f"{prefix}{rid}", str(q).strip(), str(cy).strip(), "cypher", db,
                            {"data_source": row.get("data_source"),
                             "orig_split": row.get("split") or row.get("type"),
-                            "category": row.get("category")}))
+                            "category": row.get("category"),
+                            "schema_issues": schema_issues(stext, row.get("data_source"))}))
     return exs, schemas

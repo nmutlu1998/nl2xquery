@@ -198,6 +198,12 @@ Notlar:
 * MQL ve ES test setleri aynı örnekler değildir; soru metni üzerinden 221 çift
   eşleşir. Eşleşen ve ayrıştırılabilen 220 çiftin hepsinde iki dilin gold sorgusu
   aynı plana çevrilir.
+* `audit-cypher` iki şema sorununu da sert işaret sayıp temiz setten çıkarır:
+  `schema_fewshot` (şirketler veritabanı — Person, Organization, ... — şemasında örnek
+  soru/Cypher içeren `Fewshot` etiketi var; prompta çözüm sızdırır) ve
+  `functional_partial_schema` ("functional cypher" sentetik satırları: şema yalnızca
+  sorgunun kullandığı bir iki özelliği listeler, çalıştırılacak veritabanı yoktur).
+  Test setinde sırasıyla 46 ve 174 satır.
 * Cypher setinde veritabanı adı (`database_reference_alias`) yok; execution için
   `--alias-source` ile orijinal Text2Cypher dosyasından eşleştirilir. Yürütücü
   `"demo_aliases": true` ile demo sunucusundaki her veritabanına kendi adıyla bağlanır.

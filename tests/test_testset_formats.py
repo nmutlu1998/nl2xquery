@@ -152,3 +152,28 @@ def test_summary_by_category():
             EvalRecord("3", "array", [], True, True, True, True, category="grouping")]
     s = summarize(recs)
     assert s["by_category"] == {"filtering": {"n": 2, "ex_acc": 0.5}, "grouping": {"n": 1, "ex_acc": 1.0}}
+
+
+def test_schema_issue_flags_are_hard_and_dropped(tmp_path):
+    from nl2xq.data.audit_cypher import audit, clean
+    from nl2xq.data.loaders import schema_issues
+    fewshot = ("Node properties:\n- **Person**\n  - `name`: STRING\n- **Fewshot**\n"
+               "  - `Question`: STRING Available options: ['How is A connected to B?']\n")
+    functional = "Graph schema: Relevant node labels and their properties (with datatypes) are:\nTopic {label: STRING}"
+    assert schema_issues(fewshot) == ["schema_fewshot"]
+    assert schema_issues(functional) == ["functional_partial_schema"]
+    assert schema_issues("Movie {title: STRING}", "neo4jLabs_functional_cypher") == ["functional_partial_schema"]
+    assert schema_issues("Node properties:\nMovie {title: STRING}") == []
+    f = tmp_path / "t.csv"
+    import csv as _csv
+    with open(f, "w", newline="") as fh:
+        w = _csv.writer(fh)
+        w.writerow(["question", "cypher", "schema"])
+        w.writerow(["Who is Ann?", "MATCH (p:Person {name: 'Ann'}) RETURN p.name", fewshot])
+        w.writerow(["Labels of topics?", "MATCH (t:Topic) RETURN t.label", functional])
+        w.writerow(["Titles?", "MATCH (m:Movie) RETURN m.title", "Node properties:\nMovie {title: STRING}"])
+    exs, schemas = load_text2cypher(f)
+    res = audit(exs, schemas)
+    kept = clean(exs, res)
+    assert [e.question for e in kept] == ["Titles?"]
+    assert res.summary(3)["flag_counts"]["schema_fewshot"] == 1
