@@ -204,6 +204,13 @@ Notlar:
   `functional_partial_schema` ("functional cypher" sentetik satırları: şema yalnızca
   sorgunun kullandığı bir iki özelliği listeler, çalıştırılacak veritabanı yoktur).
   Test setinde sırasıyla 46 ve 174 satır.
+* Temizlik kategorileri eşit olmayan biçimde küçültür. `nl2xq refill-test` her
+  kategoriyi eğitim havuzundan taşınan satırlarla yeniden `--target` (100) satıra
+  tamamlar ve taşınan satırları eğitim havuzundan çıkarır. Eğitim satırlarında
+  kategori yoksa `--categorizer llm --client '<istemci JSON>'` ile etiketlenir;
+  önce etiketli test satırlarının bir kısmında uyum ölçülür (`--calibrate`).
+  Yalnızca veritabanı adı olan (çalıştırılabilir), işaretsiz ve testte tekrarı
+  olmayan satırlar alınır; sorgu kalıbı ve veritabanı çeşitliliği gözetilir.
 * Cypher setinde veritabanı adı (`database_reference_alias`) yok; execution için
   `--alias-source` ile orijinal Text2Cypher dosyasından eşleştirilir. Yürütücü
   `"demo_aliases": true` ile demo sunucusundaki her veritabanına kendi adıyla bağlanır.

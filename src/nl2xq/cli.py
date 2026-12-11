@@ -89,6 +89,39 @@ def cmd_audit(a):
     _dump(res.summary(len(exs)), a.report)
 
 
+def cmd_refill_test(a):
+    import random
+    from nl2xq.data.examples import load_examples, save_examples
+    from nl2xq.data.refill import calibrate, eligible, llm_categorize, refill
+    test, pool = load_examples(a.test), load_examples(a.pool)
+    labeled = [e for e in test if e.meta.get("category")]
+    rep: dict = {}
+    if a.categorizer == "llm":
+        from nl2xq.llm.client import make_client
+        client = make_client(json.loads(a.client))
+        defs = json.loads(Path(a.definitions).read_text()) if a.definitions else None
+        kw = {"shots_per_category": a.shots, "definitions": defs}
+        if a.calibrate:
+            rep["calibration"] = calibrate(labeled, client, a.calibrate, a.seed, **kw)
+            print("labeller agreement with existing test labels:",
+                  json.dumps({k: rep["calibration"][k] for k in ("n", "agreement", "per_category")}, indent=2))
+        todo, _ = eligible(test, [e for e in pool if not e.meta.get("category")], not a.allow_no_db)
+        random.Random(a.seed).shuffle(todo)
+        todo = todo[: a.label_max]
+        labels = llm_categorize(todo, labeled, client, seed=a.seed, **kw)
+        for e in todo:
+            if labels.get(e.id):
+                e.meta["category"] = labels[e.id]
+                e.meta["category_source"] = "llm"
+        rep["labelled"] = {"n": len(todo), "usable": sum(1 for v in labels.values() if v)}
+    new_test, rest, r = refill(test, pool, a.target, a.seed, not a.allow_no_db)
+    rep.update(r)
+    save_examples(a.test_out, new_test)
+    save_examples(a.train_out, rest)
+    _dump(rep, a.report)
+    print(json.dumps({k: rep[k] for k in ("categories", "skipped", "moved", "test_size")}, indent=2))
+
+
 def cmd_lint_es(a):
     from nl2xq.data.examples import load_examples
     from nl2xq.data.schema import load_schemas
@@ -264,6 +297,26 @@ def main(argv: list[str] | None = None) -> None:
                    choices=["question", "query", "skeleton", "coarse_skeleton"])
     p.add_argument("--report")
     p.set_defaults(fn=cmd_decontaminate)
+
+    p = sub.add_parser("refill-test", help="top a cleaned test set up to N rows per category "
+                                           "with rows moved out of the training pool")
+    p.add_argument("--test", required=True, help="cleaned test set (rows carry meta.category)")
+    p.add_argument("--pool", required=True, help="cleaned training pool (audit-cypher --clean-out)")
+    p.add_argument("--target", type=int, default=100)
+    p.add_argument("--test-out", required=True)
+    p.add_argument("--train-out", required=True, help="training pool without the moved rows")
+    p.add_argument("--report")
+    p.add_argument("--categorizer", choices=["column", "llm"], default="column",
+                   help="column: pool rows already have a category; llm: label them with --client")
+    p.add_argument("--client", help="LLM client JSON (as in the configs)")
+    p.add_argument("--definitions", help="JSON {category: one-line definition} for the labeller")
+    p.add_argument("--shots", type=int, default=3, help="labelled test examples per category in the prompt")
+    p.add_argument("--calibrate", type=int, default=140,
+                   help="held-out labelled test rows used to measure labeller agreement (0 = skip)")
+    p.add_argument("--label-max", type=int, default=3000, help="max pool rows sent to the labeller")
+    p.add_argument("--allow-no-db", action="store_true", help="also take rows without a database alias")
+    p.add_argument("--seed", type=int, default=0)
+    p.set_defaults(fn=cmd_refill_test)
 
     p = sub.add_parser("lint-es", help="static checks of ES gold queries (no cluster needed)")
     p.add_argument("input")
