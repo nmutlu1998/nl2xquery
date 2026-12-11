@@ -88,7 +88,9 @@ PLANNER_SYSTEM = (
 
 def planner_prompt(question: str, schema: Schema | None, cot: bool = True,
                    shots: Iterable[tuple[str, str]] = ()) -> list[Message]:
-    tail = ("First reason briefly inside <think>...</think>, then output the plan after the line `PLAN:`."
+    tail = ("First reason briefly inside <think>...</think>, one line per heading: Entities, Filtering, "
+            "Projection, Aggregation, Relationships, Ordering/limiting (write `none` when a heading does "
+            "not apply); then output the plan after the line `PLAN:`."
             if cot else "Output only the plan after the line `PLAN:`.")
     msgs: list[Message] = [{"role": "system", "content": PLANNER_SYSTEM + "\n\n" + tail}]
     for q, plan in shots:

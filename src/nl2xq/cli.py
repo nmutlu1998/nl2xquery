@@ -163,7 +163,8 @@ def cmd_select(a):
 
 def cmd_sql_corpus(a):
     from nl2xq.data.examples import save_examples
-    from nl2xq.data.sql_corpora import attach_plans, generate_cots, load_spider, load_wikisql
+    from nl2xq.data.sql_corpora import (attach_plans, attach_structured_cots, generate_cots,
+                                        load_spider, load_wikisql)
     exs, schemas = [], {}
     if a.spider:
         e, s = load_spider(a.spider)
@@ -175,7 +176,9 @@ def cmd_sql_corpus(a):
         exs += e
         schemas.update(s)
     stats = {"plans": attach_plans(exs, schemas)}
-    if a.teacher:
+    if a.cot_files:
+        stats["cot_files"] = attach_structured_cots(exs, a.cot_files, reject_leaks=a.reject_sql_cots)
+    if a.teacher:   # fills only examples still without a trace
         from nl2xq.llm.client import make_client
         stats["cot"] = generate_cots(exs, schemas, make_client(json.loads(a.teacher)))
     save_examples(a.output, [e for e in exs if e.meta.get("gold_plan")])
@@ -305,6 +308,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--teacher", help='client JSON, e.g. {"backend": "openai", "model": "deepseek-reasoner", '
                                      '"base_url": "https://api.deepseek.com", "api_key_env": "DEEPSEEK_API_KEY", '
                                      '"cache_dir": "data/cache/cot"}')
+    p.add_argument("--cot-files", help="directory or glob of pre-computed structured CoT shards "
+                                        "(structured_cot_train_spider.*.csv, comma separated)")
+    p.add_argument("--reject-sql-cots", action="store_true",
+                   help="drop shard traces that contain SQL keywords (default: keep and count)")
     p.add_argument("--output", required=True)
     p.add_argument("--schemas-out", required=True)
     p.set_defaults(fn=cmd_sql_corpus)

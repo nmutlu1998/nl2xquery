@@ -106,6 +106,22 @@ nl2xq templates data/splits/mql/train.jsonl data/templates/mql.json --schemas da
 nl2xq sql-corpus --spider data/raw/spider --wikisql data/raw/wikisql/train.jsonl,data/raw/wikisql/train.tables.jsonl --teacher '{"backend": "openai", "model": "deepseek-reasoner", "base_url": "https://api.deepseek.com", "api_key_env": "DEEPSEEK_API_KEY", "cache_dir": "data/cache/cot"}' --output data/sql/plans.jsonl --schemas-out data/sql/schemas.json
 ```
 
+CoT izleri önceden hazırlandıysa (DeepSeek ile, Spider için) `--teacher` yerine
+parçalı CSV dosyaları verilir. Dosya adları `structured_cot_train_spider.*.csv`,
+ayraç virgüldür ve izi oluşturan altı kolon şunlardır: `entities, filtering,
+projection, aggregation, relationships, ordering_limiting`. Kolonlar bu sırayla
+başlıklı satırlar halinde birleştirilir (`Entities: ...`, `Filtering: ...`, ...,
+`Ordering/limiting: ...`); boş olanlar `none` yazılır. Satırlar Spider örnekleriyle
+önce `id`/`index` kolonu (varsa), sonra `(db_id, question)`, son olarak tekil
+`question` üzerinden eşleştirilir. SQL anahtar kelimesi içeren izler sayılır;
+`--reject-sql-cots` ile atılır. İkisi birlikte verilirse `--teacher` yalnızca izi
+olmayan örnekleri doldurur.
+
+```bash
+nl2xq sql-corpus --spider data/raw/spider --cot-files data/raw/cot \
+    --output data/sql/plans.jsonl --schemas-out data/sql/schemas.json
+```
+
 ```bash
 nl2xq prepare --config configs/mql_main.json
 ```
