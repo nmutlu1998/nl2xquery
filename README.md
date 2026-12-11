@@ -1,6 +1,6 @@
 # NL2XQuery
 
-SQL bilgisinin MQL, Cypher ve Elasticsearch Query DSL'e aktarımı (ODTÜ yüksek lisans tezi).
+SQL bilgisinin MQL, Cypher ve Elasticsearch Query DSL'e aktarımı .
 
 **Temel iddia:** SQL bilgisi sorgunun *niyeti* düzeyinde aktarılır (filtre, toplama, sıralama, top-k),
 *erişim yapısı* düzeyinde aktarılmaz (join, gömülü belge, graf gezintisi). Yöntem iki aşamalıdır:
