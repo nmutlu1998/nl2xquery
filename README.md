@@ -20,6 +20,9 @@ pip install -e ".[exec,train,infer,stats]"   # gerçek veritabanları, LoRA eği
 pytest -q
 ```
 
+RunPod (veya başka bir uzak GPU makinesi) için kurulum, MongoDB/Elasticsearch
+başlatma ve `nl2xq index-es`: [`docs/RUNPOD.md`](docs/RUNPOD.md).
+
 ## Modüller
 
 | Modül | İçerik |

@@ -38,7 +38,25 @@ LORA_TYPES = {"direct_lora", "seq_ft"}
 
 
 # ================================================================ factories
+def resolve_env(v: Any) -> Any:
+    """``"env:NAME"`` or ``"env:NAME|default"`` -> value of the environment
+    variable (so passwords and hosts stay out of the config files)."""
+    import os
+    if isinstance(v, dict):
+        return {k: resolve_env(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [resolve_env(x) for x in v]
+    if isinstance(v, str) and v.startswith("env:"):
+        name, _, default = v[4:].partition("|")
+        val = os.environ.get(name, default if "|" in v else None)
+        if val is None:
+            raise KeyError(f"environment variable {name} is not set (config value {v!r})")
+        return val
+    return v
+
+
 def build_executor(spec: dict[str, Any], schemas: dict[str, Schema]) -> Executor:
+    spec = resolve_env(spec)
     t = spec["type"]
     if t == "mongo":
         import pymongo
@@ -51,7 +69,10 @@ def build_executor(spec: dict[str, Any], schemas: dict[str, Schema]) -> Executor
     if t == "es":
         from elasticsearch import Elasticsearch
         from nl2xq.langs.es import ElasticsearchExecutor
-        return ElasticsearchExecutor(Elasticsearch(spec.get("hosts", "http://localhost:9200")),
+        kw = {k: spec[k] for k in ("api_key", "verify_certs", "request_timeout") if k in spec}
+        if spec.get("basic_auth"):
+            kw["basic_auth"] = tuple(spec["basic_auth"])
+        return ElasticsearchExecutor(Elasticsearch(spec.get("hosts", "http://localhost:9200"), **kw),
                                      spec.get("prefix_db", False),
                                      default_index=spec.get("default_index"))
     if t == "es_memory":

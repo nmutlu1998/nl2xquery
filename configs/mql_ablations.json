@@ -19,7 +19,7 @@
   },
   "executor": {
     "type": "mongo",
-    "uri": "mongodb://localhost:27017"
+    "uri": "env:MONGO_URI|mongodb://localhost:27017"
   },
   "methods": [
     {

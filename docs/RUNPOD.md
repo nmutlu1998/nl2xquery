@@ -1,0 +1,201 @@
+# Running NL2XQuery on RunPod
+
+A GPU pod is a Docker container. Three things follow from that:
+
+* **Only `/workspace` survives a stop.** Everything else (pip packages outside
+  `/workspace`, `/root`, `/tmp`, running processes) is gone when the pod restarts.
+  Keep the repository, data, adapters, the Hugging Face cache, the databases and
+  a virtual environment under `/workspace`.
+* **No systemd and no Docker inside the pod.** MongoDB and Elasticsearch run as
+  plain background processes (`mongod --fork`, `elasticsearch -d`). Start them again
+  after every pod restart (section 5).
+* **You pay while the pod runs.** Train in batches of notebooks, then stop the pod.
+
+These steps were written for this repository but not run on a real pod; versions
+in download links may have moved on (use the current 7.x/8.x release if one 404s).
+
+## 1. Pod choice
+
+| | |
+|---|---|
+| Template | RunPod PyTorch (CUDA 12.x, Ubuntu 22.04, JupyterLab on port 8888) |
+| GPU | 48 GB (A40, L40S, RTX 6000 Ada) is comfortable for 7B LoRA in bf16 at `batch_size 4`, `max_len 2048`; 80 GB (A100/H100) is faster. 24 GB (RTX 4090/3090, A10) works with `OVERRIDES = {"batch_size": 1, "grad_accum": 16}` in the notebooks and `"batch_size": 2` in the configs' clients. Avoid T4/V100: no bf16. |
+| Volume | Network volume (or pod volume) mounted at `/workspace`, at least 100 GB: base model ~15 GB, ~70 adapters ~40 MB each, Elasticsearch + MongoDB ~3 GB, the rest is data and runs. |
+| Container disk | 30 GB is enough. |
+| Ports | 8888 (Jupyter) is enough; use the pod's SSH for terminals. |
+
+## 2. One-time setup (on the pod)
+
+```bash
+cd /workspace
+git clone -b claude/brave-hopper-bw4m4t https://github.com/nmutlu1998/nl2xquery.git
+cd nl2xquery
+```
+
+A virtual environment in `/workspace` that sees the template's PyTorch, so torch is
+not downloaded again and nothing has to be reinstalled after a restart:
+
+```bash
+python -m venv --system-site-packages /workspace/venv
+source /workspace/venv/bin/activate
+pip install -e ".[exec,train,infer,stats,dev]"
+python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
+pytest -q
+```
+
+Add to `/workspace/env.sh` (and `source` it in every new terminal):
+
+```bash
+source /workspace/venv/bin/activate
+export HF_HOME=/workspace/hf_cache          # base model downloaded once, kept across restarts
+export MONGO_URI=mongodb://localhost:27017
+export ES_HOSTS=http://localhost:9200
+export DEEPSEEK_API_KEY=...                 # only if you generate CoT / refill with the LLM categorizer
+cd /workspace/nl2xquery
+```
+
+If the Hugging Face model is gated for you, also run `huggingface-cli login` once
+(the token is stored in `HF_HOME`). Qwen2.5-Coder-7B-Instruct is not gated.
+
+The Jupyter kernel spec lives in `/root/.local`, which is wiped on restart: re-run the
+`ipykernel install` line after a restart (or pick the kernel by path).
+
+## 3. Data
+
+`data/` is not in git. Copy your raw files from the dataset machine to the pod,
+for example with `runpodctl` (preinstalled on pods; install it on Windows from
+RunPod's GitHub releases):
+
+```bash
+# on the dataset machine
+runpodctl send data_raw.zip
+# on the pod, with the code the first command printed
+cd /workspace/nl2xquery && runpodctl receive <code> && unzip data_raw.zip -d data/
+```
+
+Dragging files into the JupyterLab file browser or `scp` over the pod's SSH port also
+works. Then run the data preparation commands of the README on the pod (`nl2xq load`,
+`audit-cypher`, `decontaminate`, `refill-test`, `sql-corpus`, ...); they are CPU-only
+and quick. Copying a finished `data/processed/` works just as well.
+
+## 4. Databases (only needed for execution accuracy)
+
+Training needs no database. `nl2xq run` executes gold and predicted queries, so it
+needs MongoDB (MQL), Elasticsearch (ES) and the Neo4j demo server (Cypher).
+
+### MongoDB with `sample_mflix`
+
+**Option A, local (recommended: fast, nothing leaves the pod).**
+
+```bash
+cd /workspace
+apt-get update && apt-get install -y libcurl4 libgssapi-krb5-2 openssl
+wget https://fastdl.mongodb.org/linux/mongodb-linux-x86_64-ubuntu2204-7.0.14.tgz
+wget https://fastdl.mongodb.org/tools/db/mongodb-database-tools-ubuntu2204-x86_64-100.10.0.tgz
+tar xzf mongodb-linux-x86_64-ubuntu2204-7.0.14.tgz && mv mongodb-linux-x86_64-ubuntu2204-7.0.14 mongodb
+tar xzf mongodb-database-tools-ubuntu2204-x86_64-100.10.0.tgz && mv mongodb-database-tools-ubuntu2204-x86_64-100.10.0 mongotools
+mkdir -p /workspace/mongo-data
+/workspace/mongodb/bin/mongod --dbpath /workspace/mongo-data --fork --logpath /workspace/mongod.log
+
+# MongoDB's public sample datasets archive (the same data Atlas loads)
+wget https://atlas-education.s3.amazonaws.com/sampledata.archive
+/workspace/mongotools/bin/mongorestore --archive=sampledata.archive --nsInclude 'sample_mflix.*'
+```
+
+The `apt-get` line installs into the container disk; run it again after a restart
+if `mongod` complains about a missing library.
+
+**Option B, MongoDB Atlas free tier.** Create an M0 cluster, *Load Sample Dataset*,
+create a database user, allow network access from `0.0.0.0/0` (pod IPs change),
+then `export MONGO_URI='mongodb+srv://user:password@cluster.xxxx.mongodb.net'`.
+The configs read `MONGO_URI`, so the password never goes into a config file.
+
+### Elasticsearch with the `movies` index
+
+Elasticsearch refuses to run as root, so it gets its own user. Use an 8.x server
+(the Python client in `[exec]` is `elasticsearch>=8`; keep client and server on the
+same major version).
+
+```bash
+cd /workspace
+wget https://artifacts.elastic.co/downloads/elasticsearch/elasticsearch-8.15.3-linux-x86_64.tar.gz
+tar xzf elasticsearch-8.15.3-linux-x86_64.tar.gz && mv elasticsearch-8.15.3 elasticsearch
+cat >> elasticsearch/config/elasticsearch.yml <<'EOF'
+discovery.type: single-node
+xpack.security.enabled: false
+path.data: /workspace/es-data
+path.logs: /workspace/es-logs
+EOF
+mkdir -p es-data es-logs
+useradd -m es 2>/dev/null; chown -R es:es elasticsearch es-data es-logs
+su es -c "ES_JAVA_OPTS='-Xms2g -Xmx2g' /workspace/elasticsearch/bin/elasticsearch -d -p /workspace/es.pid"
+sleep 30 && curl -s localhost:9200 | head -5
+```
+
+Then copy the movies from MongoDB into Elasticsearch (mapping from
+`resources/schemas/sample_mflix.json`: keyword strings, `plot`/`fullplot` as text,
+numbers and dates with `ignore_malformed`):
+
+```bash
+nl2xq index-es                    # sample_mflix.movies -> index "movies"; --recreate to reload
+```
+
+Check that the index answers like MongoDB on the paired questions:
+
+```bash
+nl2xq validate-es --es data/processed/es_test.jsonl --mql data/processed/mql_test.jsonl \
+    --es-host http://localhost:9200 --mongo-uri "$MONGO_URI" --default-index movies \
+    --report outputs/validate_es.json
+```
+
+Low agreement on string filters would mean your ES data was originally indexed
+with a different mapping (for example `text` + `.keyword`); in that case build the
+schema from that mapping with `nl2xq infer-schema --es-mappings` and index again.
+
+### Neo4j
+
+`configs/cypher_main.json` uses the public demo server
+(`neo4j+s://demo.neo4jlabs.com:7687`); pods have internet access, nothing to install.
+
+### Config values from the environment
+
+Any string in an executor spec may be `"env:NAME"` or `"env:NAME|default"`. The
+shipped configs use `"env:MONGO_URI|mongodb://localhost:27017"` and
+`"env:ES_HOSTS|http://localhost:9200"`. For Elastic Cloud add
+`"api_key": "env:ES_API_KEY"` to the `es` executor.
+
+## 5. After every pod restart
+
+```bash
+source /workspace/env.sh
+/workspace/mongodb/bin/mongod --dbpath /workspace/mongo-data --fork --logpath /workspace/mongod.log
+su es -c "ES_JAVA_OPTS='-Xms2g -Xmx2g' /workspace/elasticsearch/bin/elasticsearch -d -p /workspace/es.pid"
+python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
+```
+
+(Data, indexes, adapters and the model cache are all still in `/workspace`.)
+
+## 6. Training and evaluation
+
+1. Open JupyterLab (port 8888), select the `nl2xq (venv)` kernel and run the notebooks in
+   the order of `notebooks/training/README.md`. Every adapter is saved under
+   `/workspace/nl2xquery/adapters/`. The notebooks build their own training files; no
+   `nl2xq prepare` is needed.
+2. Evaluation runs for a long time; run it in `tmux` so it survives a closed browser tab
+   or SSH session:
+
+   ```bash
+   tmux new -s run
+   source /workspace/env.sh
+   nl2xq run --config configs/mql_main.json 2>&1 | tee outputs/run_mql.log
+   # Ctrl-b d to detach; `tmux attach -t run` to come back
+   ```
+
+   `nl2xq run` skips finished runs (use `--overwrite` to redo them), so after an
+   interruption run the same command again.
+3. `nl2xq report --runs runs/mql_main --output outputs/mql_main.md --plot outputs/mql_main.png`
+
+## 7. Getting results off the pod
+
+`runpodctl send outputs/` (or `runs/`, `adapters/`), or download from JupyterLab.
+Adapters are small (tens of MB each), so keeping a copy off the pod is cheap.

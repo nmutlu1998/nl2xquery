@@ -138,6 +138,32 @@ def cmd_lint_es(a):
     print(json.dumps(rep["flag_counts"], indent=2))
 
 
+def cmd_index_es(a):
+    import os
+    from nl2xq.data.es_index import index_documents, mapping_from_schema
+    from nl2xq.data.schema import load_schemas
+    from nl2xq.experiments.runner import resolve_env
+    schema = load_schemas(a.schemas)[a.db_id]
+    if a.docs:
+        from nl2xq.data.validate_es import load_documents
+        docs = load_documents(a.docs)[a.db_id][a.collection]
+    else:
+        import pymongo
+        uri = a.mongo_uri or os.environ.get("MONGO_URI", "mongodb://localhost:27017")
+        docs = list(pymongo.MongoClient(uri)[a.db_id][a.collection].find())
+    print(f"{len(docs)} documents from {a.db_id}.{a.collection}")
+    from elasticsearch import Elasticsearch
+    hosts = a.hosts or resolve_env("env:ES_HOSTS|http://localhost:9200")
+    kw = {}
+    if os.environ.get("ES_API_KEY"):
+        kw["api_key"] = os.environ["ES_API_KEY"]
+    es = Elasticsearch(hosts, **kw)
+    mapping = mapping_from_schema(schema, a.collection, docs)
+    index = a.index or a.collection
+    res = index_documents(es, docs, index, mapping, recreate=a.recreate)
+    print(f"index {index!r}: {res['indexed']} indexed, {res['failed']} failed")
+
+
 def cmd_validate_es(a):
     from nl2xq.data.examples import load_examples
     from nl2xq.data.schema import load_schemas
@@ -331,6 +357,18 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--schemas")
     p.add_argument("--report")
     p.set_defaults(fn=cmd_lint_es)
+
+    p = sub.add_parser("index-es", help="copy a MongoDB collection (e.g. sample_mflix.movies) "
+                       "into Elasticsearch with a mapping built from the schema")
+    p.add_argument("--schemas", default="resources/schemas/sample_mflix.json")
+    p.add_argument("--db-id", default="sample_mflix")
+    p.add_argument("--collection", default="movies")
+    p.add_argument("--index", help="ES index name (default: the collection name)")
+    p.add_argument("--mongo-uri", help="default: $MONGO_URI or mongodb://localhost:27017")
+    p.add_argument("--docs", help="read <db_id>/<collection>.json(l) from this dir instead of MongoDB")
+    p.add_argument("--hosts", help="default: $ES_HOSTS or http://localhost:9200")
+    p.add_argument("--recreate", action="store_true", help="drop the index first if it exists")
+    p.set_defaults(fn=cmd_index_es)
 
     p = sub.add_parser("validate-es", help="ES vs MQL execution agreement")
     p.add_argument("--es", required=True)

@@ -21,7 +21,7 @@
   },
   "executor": {
     "type": "es",
-    "hosts": "http://localhost:9200",
+    "hosts": "env:ES_HOSTS|http://localhost:9200",
     "prefix_db": false,
     "default_index": "movies"
   },
