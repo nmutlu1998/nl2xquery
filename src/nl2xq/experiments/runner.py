@@ -265,26 +265,77 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
                     continue
                 d.mkdir(parents=True, exist_ok=True)
                 t_run = time.time()
-                log.info(f"=== {name} k={k} seed={seed}: start ({len(ctx.test)} test questions)")
                 s = _fmt(copy.deepcopy(spec), k=k, seed=seed, lang=ctx.language, exp=cfg["name"])
-                method = build_method(s, ctx, k, seed, d)
-                preds = method.predict(ctx.test, ctx.schemas)
+                preds, usage = _predict_resumable(f"{name} k={k} seed={seed}", s, ctx, k, seed, d,
+                                                  overwrite, cfg.get("checkpoint_every", 25))
                 write_jsonl(d / "preds.jsonl", preds)
                 recs = evaluate(ctx.test, preds, ctx.executor, ctx.schemas, gold)
                 write_jsonl(d / "eval.jsonl", records_to_dicts(recs))
                 m = summarize(recs)
                 m.update({"method": name, "type": spec["type"], "k": k, "seed": seed})
                 (d / "metrics.json").write_text(json.dumps(m, indent=2))
-                u = method.usage()
                 (d / "usage.json").write_text(json.dumps(
-                    {**u.__dict__, "gen_tokens_per_example":
+                    {**usage, "gen_tokens_per_example":
                      sum(p.extra.get("gen_tokens", 0) for p in preds) / max(len(preds), 1)}, indent=2))
                 if any("plan" in p.extra for p in preds):
                     ea = analyse(ctx.test, preds, recs, ctx.schemas)
                     (d / "errors.json").write_text(json.dumps(ea, indent=2))
+                for f in (PARTIAL_PREDS, PARTIAL_USAGE):        # the run is complete
+                    (d / f).unlink(missing_ok=True)
                 print(f"[{name} k={k} seed={seed}] ex_acc={m['ex_acc']:.3f} (n={m['n_gold_ok']}) "
                       f"in {(time.time() - t_run) / 60:.1f} min", flush=True)
     return out_root
+
+
+PARTIAL_PREDS, PARTIAL_USAGE = "preds.partial.jsonl", "usage.partial.json"
+
+
+def _usage_dict(u: Any) -> dict[str, int]:
+    return {"calls": u.calls, "prompt_tokens": u.prompt_tokens, "generated_tokens": u.generated_tokens}
+
+
+def _predict_resumable(label: str, s: dict[str, Any], ctx: Context, k: Any, seed: int, d: Path,
+                       overwrite: bool, every: int) -> tuple[list[Prediction], dict[str, int]]:
+    """Predict the test set ``every`` questions at a time, appending each chunk
+    to ``preds.partial.jsonl``. A run that was stopped continues with the
+    questions it has no prediction for yet. Token usage is this run's own
+    (clients are shared between runs), saved alongside."""
+    from nl2xq.progress import Progress
+    part, upath = d / PARTIAL_PREDS, d / PARTIAL_USAGE
+    if overwrite:
+        part.unlink(missing_ok=True)
+        upath.unlink(missing_ok=True)
+    test_ids = {e.id for e in ctx.test}
+    done: dict[str, Prediction] = {}
+    if part.exists():
+        for r in read_jsonl(part):
+            if r["id"] in test_ids:
+                done[r["id"]] = Prediction(r["id"], r.get("query", ""), r.get("extra") or {})
+    prev = json.loads(upath.read_text()) if done and upath.exists() else {}
+    todo = [e for e in ctx.test if e.id not in done]
+    if done:
+        log.info(f"=== {label}: resuming, {len(done)} questions already done, {len(todo)} left")
+    else:
+        log.info(f"=== {label}: start ({len(todo)} test questions)")
+    method = build_method(s, ctx, k, seed, d)
+    u0 = _usage_dict(method.usage())
+    prog = Progress(len(ctx.test), label, every=0, unit="questions", initial=len(done),
+                    announce=False)
+    t0 = time.time()
+    usage = dict(prev)
+    with open(part, "a", encoding="utf-8") as f:
+        for i in range(0, len(todo), max(1, every)):
+            chunk = todo[i:i + every]
+            for p in method.predict(chunk, ctx.schemas):
+                f.write(json.dumps(p.to_dict(), ensure_ascii=False, default=str) + "\n")
+                done[p.id] = p
+            f.flush()
+            cur = _usage_dict(method.usage())
+            usage = {key: prev.get(key, 0) + cur[key] - u0[key] for key in cur}
+            upath.write_text(json.dumps(usage))
+            rate = (cur["generated_tokens"] - u0["generated_tokens"]) / max(time.time() - t0, 1e-6)
+            prog.update(len(chunk), f"{rate:.0f} tokens/s")
+    return [done[e.id] for e in ctx.test if e.id in done], usage
 
 
 # ================================================================= prepare

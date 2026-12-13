@@ -115,7 +115,6 @@ class HFClient(LLMClient):
         self.base = _HF_BASES[key]
         self.tok = self.base["tok"]
         self.adapter_name: str | None = None
-        self.label = Path(str(adapter)).name if adapter else "base model"
         if adapter:
             name = re.sub(r"\W", "_", str(adapter))
             if name not in self.base["adapters"]:
@@ -154,11 +153,7 @@ class HFClient(LLMClient):
         import torch
         if seed is not None:
             torch.manual_seed(seed)
-        from nl2xq.progress import Progress
         out: list[list[Generation]] = []
-        label = f"generate [{self.label}" + (f", {n} samples each" if n > 1 else "") + "]"
-        prog = Progress(len(prompts), label) if len(prompts) > self.batch_size else None
-        n_tok, t0 = 0, time.time()
         for i in range(0, len(prompts), self.batch_size):
             chunk = prompts[i:i + self.batch_size]
             texts = [self.tok.apply_chat_template(p, tokenize=False, add_generation_prompt=True) for p in chunk]
@@ -176,11 +171,7 @@ class HFClient(LLMClient):
                     ids = gen[j * n + k]
                     ids = ids[ids != self.tok.pad_token_id]
                     gs.append(Generation(self.tok.decode(ids, skip_special_tokens=True), int(len(ids))))
-                    n_tok += int(len(ids))
                 out.append(gs)
-            if prog:
-                rate = n_tok / max(time.time() - t0, 1e-6)
-                prog.update(len(chunk), f"{rate:.0f} tokens/s")
         return out
 
 

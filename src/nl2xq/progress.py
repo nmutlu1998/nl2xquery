@@ -33,11 +33,12 @@ def _fmt_s(s: float) -> str:
 class Progress:
     """``update(n)`` logs at most every ``every`` seconds, plus a final line."""
 
-    def __init__(self, total: int, label: str, every: float = 60.0, unit: str = "prompts") -> None:
+    def __init__(self, total: int, label: str, every: float = 60.0, unit: str = "prompts",
+                 initial: int = 0, announce: bool = True) -> None:
         self.total, self.label, self.every, self.unit = total, label, every, unit
-        self.done, self.extra = 0, ""
+        self.done, self.start, self.extra = initial, initial, ""
         self.t0 = self.last = time.time()
-        if log.isEnabledFor(logging.INFO) and total:
+        if announce and log.isEnabledFor(logging.INFO) and total and not initial:
             log.info(f"{label}: {total} {unit}")
 
     def update(self, n: int = 1, extra: str = "") -> None:
@@ -48,8 +49,9 @@ class Progress:
             self.last = now
             el = now - self.t0
             msg = f"{self.label}: {self.done}/{self.total} {self.unit}, {_fmt_s(el)} elapsed"
-            if self.done < self.total and self.done:
-                msg += f", ~{_fmt_s(el / self.done * (self.total - self.done))} left"
+            new = self.done - self.start          # rate from this session only (resumed runs)
+            if self.done < self.total and new > 0:
+                msg += f", ~{_fmt_s(el / new * (self.total - self.done))} left"
             if extra:
                 msg += f" ({extra})"
             log.info(msg)

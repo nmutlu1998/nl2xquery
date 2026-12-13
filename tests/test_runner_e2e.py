@@ -120,3 +120,49 @@ def test_planner_adapter_named_only_by_a_method(tmp_path):
     rec = json.loads(nocot.train_file.read_text())
     assert "<think>" not in rec["messages"][-1]["content"]
     assert main.build() == 1 and "<think>" in json.loads(main.train_file.read_text())["messages"][-1]["content"]
+
+
+def test_interrupted_run_resumes(tmp_path, monkeypatch):
+    """A run stopped mid-way keeps its saved predictions and only predicts the rest."""
+    import pytest
+    from nl2xq.experiments import runner
+    cfg = setup(tmp_path)
+    d = json.loads(cfg.read_text())
+    d["checkpoint_every"] = 1
+    cfg.write_text(json.dumps(d))
+    seen: list[str] = []
+    real = runner.build_method
+
+    class Stop(Exception):
+        pass
+
+    def build(*a, fail_after=None, **kw):
+        m = real(*a, **kw)
+        orig = m.predict
+
+        def predict(exs, schemas):
+            if fail_after is not None and len(seen) >= fail_after:
+                raise Stop()
+            seen.extend(e.id for e in exs)
+            return orig(exs, schemas)
+        m.predict = predict
+        return m
+
+    monkeypatch.setattr(runner, "build_method", lambda *a, **kw: build(*a, fail_after=2, **kw))
+    with pytest.raises(Stop):
+        run(cfg, only=["zero_shot"])
+    rd = tmp_path / "runs" / "toy" / "zero_shot" / "k0" / "s0"
+    assert seen == ["te0", "te1"] and not (rd / "metrics.json").exists()
+    assert len((rd / "preds.partial.jsonl").read_text().splitlines()) == 2
+    used_before = json.loads((rd / "usage.partial.json").read_text())["calls"]
+    assert used_before == 2
+
+    seen.clear()
+    monkeypatch.setattr(runner, "build_method", lambda *a, **kw: build(*a, **kw))
+    run(cfg, only=["zero_shot"])
+    assert seen[:1] == ["te2"]                       # seed 0 resumed with the last question only
+    assert (rd / "metrics.json").exists() and not (rd / "preds.partial.jsonl").exists()
+    assert len((rd / "preds.jsonl").read_text().splitlines()) == 3
+    assert json.loads((rd / "usage.json").read_text())["calls"] == 3   # 2 saved + 1 new, not cumulative
+    u1 = json.loads((tmp_path / "runs/toy/zero_shot/k0/s1/usage.json").read_text())
+    assert u1["calls"] == 3                          # seed 1 counts only its own calls
