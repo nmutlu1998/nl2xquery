@@ -107,8 +107,8 @@ class Context:
         attach_gold_plans(self.train, self.schemas)
 
     def _local(self, spec: dict[str, Any]) -> dict[str, Any]:
-        """``"backend_override": "hf"`` (or ``"vllm"``) in the config runs every
-        served-model client in-process instead: the base model is
+        """``"backend_override": "hf"`` in the config runs every OpenAI-compatible
+        client that names a ``base_model`` (a self-hosted server) in-process instead: the base model is
         ``base_model`` and the LoRA adapter is ``adapter`` (resolved against the
         config directory). External APIs (e.g. DeepSeek) are left alone."""
         target = self.cfg.get("backend_override")

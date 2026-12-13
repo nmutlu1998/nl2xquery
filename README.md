@@ -13,7 +13,7 @@ Kod görevleri ve plan maddeleriyle eşleşmesi: [`docs/TASKS.md`](docs/TASKS.md
 
 ```bash
 pip install -e ".[dev]"            # çekirdek + testler (mongomock, scipy)
-pip install -e ".[exec,train,infer,stats]"   # gerçek veritabanları, LoRA eğitimi, vLLM/OpenAI istemcisi, grafikler
+pip install -e ".[exec,train,infer,stats]"   # gerçek veritabanları, LoRA eğitimi + çıkarım (PyTorch), DeepSeek istemcisi, grafikler
 ```
 
 ```bash
@@ -32,7 +32,7 @@ pytest -q
 | `nl2xq/data/validate_es.py` | ES çevirisinin MQL ile execution uyumu üzerinden doğrulanması |
 | `nl2xq/templates/library.py` | İskelet kümeleme, plan-niyeti + alan-tipi (`eq@array`, `group@nested`, `contains@text`, `rel:2hop` …) imzalı şablon kütüphanesi |
 | `nl2xq/selection.py` | k örnek seçimi: `diverse` (özellik kapsama, iç içe/nested seçim), `random`, `stratified` |
-| `nl2xq/llm/` | HF+PEFT, vLLM, OpenAI-uyumlu (DeepSeek / `vllm serve`) ve mock istemciler; tüm promptlar |
+| `nl2xq/llm/` | HF+PEFT (süreç içi, ortak temel model + değiştirilebilir LoRA), OpenAI-uyumlu (DeepSeek) ve mock istemciler; tüm promptlar |
 | `nl2xq/training/` | SFT kayıtları (direct / sql / planner / customizer) ve LoRA eğitimi (ardışık SQL→hedef dahil) |
 | `nl2xq/methods/` | Baselineler, self-consistency, planlayıcı, customizer'lar, iki aşamalı boru hattı |
 | `nl2xq/eval/` | Execution accuracy (gevşek/katı), yapısal kovalar, McNemar/bootstrap/permütasyon/Holm, plan-vs-grounding hata analizi, rapor |
@@ -129,8 +129,8 @@ nl2xq prepare --config configs/mql_main.json
 
 `prepare`, config'te geçen her adaptör (doğrudan LoRA k/tam, ardışık SQL→hedef, LoRA customizer,
 planlayıcı, aşama-1 SQL) için SFT verisini, LoRA config'ini ve `train_all.sh` betiğini yazar (GPU'da çalıştırılır).
-Config'ler LLM'lere `vllm serve <base> --enable-lora --lora-modules <ad>=<yol> ...` ile açılan
-OpenAI-uyumlu sunucu üzerinden erişir; `model` alanı sunulan LoRA'nın adıdır.
+Config'lerde Qwen istemcileri `"backend": "hf"` ile süreç içinde (transformers + PEFT) çalışır;
+`adapter` alanı eğitilmiş LoRA klasörüdür. Sunucu gerekmez.
 
 ```bash
 nl2xq run --config configs/mql_main.json
@@ -227,20 +227,12 @@ planlayıcı, ve her dil için direct LoRA / sequential FT / LoRA customizer). �
 `K` ve `SEED` seçilir, hücreler sırayla çalıştırılır; `train_all.sh` gerekmez. Sıra ve
 adapter sayıları: [`notebooks/training/README.md`](notebooks/training/README.md).
 
-### vLLM sunucusu olmadan (yalnızca PyTorch)
+### Çıkarım (PyTorch)
 
-Config'e iki satır eklenirse tüm Qwen istemcileri sunucu yerine süreç içinde
-transformers + PEFT ile çalışır; `vllm serve` adımı gerekmez:
-
-```json
-"backend_override": "hf",
-"backend_options": {"batch_size": 8}
-```
-
-Temel model GPU'ya bir kez yüklenir, LoRA adapter'ları ona adla eklenip çağrı
-başına değiştirilir. DeepSeek gibi dış API istemcilerine dokunulmaz. Daha yavaştır
-(sürekli toplu üretim ve PagedAttention yok), özellikle self-consistency gibi
-çok örnekli yöntemlerde.
+Qwen istemcileri süreç içinde çalışır: temel model GPU'ya bir kez yüklenir, LoRA
+adapter'ları ona adla eklenip çağrı başına değiştirilir; çok sayıda adapter tek bir
+7B modelin belleğine sığar. `batch_size` her istemcide ayarlanabilir (bellek yetmezse
+düşür). DeepSeek gibi dış API istemcileri (`"backend": "openai"`) olduğu gibi kalır.
 
 ## Notlar / bilinçli tasarım kararları
 

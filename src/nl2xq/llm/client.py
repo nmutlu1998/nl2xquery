@@ -1,7 +1,6 @@
 """LLM backends behind one interface.
 
 * :class:`HFClient`        -- transformers (+ optional PEFT/LoRA adapter)
-* :class:`VLLMClient`      -- vLLM (fast batched sampling, LoRA adapters)
 * :class:`OpenAICompatClient` -- any OpenAI-compatible endpoint (DeepSeek for CoT
   traces), with an on-disk cache so traces are generated once
 * :class:`MockClient`      -- deterministic function, for tests / dry runs
@@ -113,6 +112,9 @@ class HFClient(LLMClient):
         if adapter:
             name = re.sub(r"\W", "_", str(adapter))
             if name not in self.base["adapters"]:
+                if not Path(adapter, "adapter_config.json").exists() and Path(adapter).parent.exists():
+                    raise FileNotFoundError(f"LoRA adapter {adapter} is not trained yet "
+                                            "(see notebooks/training)")
                 from peft import PeftModel
                 m = self.base["model"]
                 if isinstance(m, PeftModel):
@@ -164,25 +166,6 @@ class HFClient(LLMClient):
         return out
 
 
-class VLLMClient(LLMClient):
-    def __init__(self, model: str, adapter: str | None = None, max_lora_rank: int = 64, **llm_kw):
-        super().__init__()
-        from vllm import LLM
-        self.llm = LLM(model=model, enable_lora=adapter is not None, max_lora_rank=max_lora_rank, **llm_kw)
-        self.adapter = adapter
-
-    def _generate(self, prompts, n, temperature, max_new_tokens, seed):
-        from vllm import SamplingParams
-        lora = None
-        if self.adapter:
-            from vllm.lora.request import LoRARequest
-            lora = LoRARequest("adapter", 1, self.adapter)
-        sp = SamplingParams(n=n, temperature=temperature, top_p=0.95 if temperature > 0 else 1.0,
-                            max_tokens=max_new_tokens, seed=seed)
-        res = self.llm.chat(prompts, sp, lora_request=lora, use_tqdm=False)
-        return [[Generation(o.text, len(o.token_ids)) for o in r.outputs] for r in res]
-
-
 class OpenAICompatClient(LLMClient):
     """OpenAI-compatible chat endpoint (e.g. DeepSeek: base_url
     ``https://api.deepseek.com``, model ``deepseek-reasoner``). The API key is read
@@ -232,13 +215,11 @@ class OpenAICompatClient(LLMClient):
 
 
 def make_client(spec: dict[str, Any]) -> LLMClient:
-    """Factory from a config dict: ``{"backend": "hf"|"vllm"|"openai"|"mock", ...}``."""
+    """Factory from a config dict: ``{"backend": "hf"|"openai"|"mock", ...}``."""
     spec = dict(spec)
     backend = spec.pop("backend")
     if backend == "hf":
         return HFClient(**spec)
-    if backend == "vllm":
-        return VLLMClient(**spec)
     if backend == "openai":
         # "adapter"/"base_model" are metadata for `nl2xq prepare` (the served LoRA is addressed by "model")
         spec.pop("adapter", None)

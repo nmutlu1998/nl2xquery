@@ -30,12 +30,9 @@
         "type": "template",
         "n_templates": 4,
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
+          "backend": "hf",
           "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+          "batch_size": 8
         }
       }
     },
@@ -56,13 +53,10 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "planner_cot",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/planner_cot",
-          "adapter": "adapters/planner_cot"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/planner_cot",
+          "batch_size": 8
         },
         "cot": true
       },
@@ -79,13 +73,10 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "planner_nocot",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/planner_nocot",
-          "adapter": "adapters/planner_nocot"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/planner_nocot",
+          "batch_size": 8
         },
         "cot": false
       },
@@ -93,12 +84,9 @@
         "type": "template",
         "n_templates": 4,
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
+          "backend": "hf",
           "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+          "batch_size": 8
         }
       }
     },
@@ -107,12 +95,9 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
+          "backend": "hf",
           "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+          "batch_size": 8
         },
         "cot": true
       },
@@ -120,12 +105,9 @@
         "type": "template",
         "n_templates": 4,
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
+          "backend": "hf",
           "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+          "batch_size": 8
         }
       }
     },
@@ -134,13 +116,10 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "planner_cot",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/planner_cot",
-          "adapter": "adapters/planner_cot"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/planner_cot",
+          "batch_size": 8
         },
         "cot": true,
         "n_samples": 5
@@ -149,12 +128,9 @@
         "type": "template",
         "n_templates": 4,
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
+          "backend": "hf",
           "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+          "batch_size": 8
         }
       }
     },
@@ -163,13 +139,10 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "planner_cot",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/planner_cot",
-          "adapter": "adapters/planner_cot"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/planner_cot",
+          "batch_size": 8
         },
         "cot": true
       },
@@ -180,12 +153,9 @@
         "type": "template",
         "n_templates": 0,
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
+          "backend": "hf",
           "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+          "batch_size": 8
         }
       }
     },
@@ -194,13 +164,10 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "planner_cot",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/planner_cot",
-          "adapter": "adapters/planner_cot"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/planner_cot",
+          "batch_size": 8
         },
         "cot": true
       },
@@ -209,12 +176,9 @@
         "n_templates": 4,
         "library_from": "full",
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
+          "backend": "hf",
           "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+          "batch_size": 8
         }
       }
     },
@@ -223,13 +187,10 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "planner_cot",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/planner_cot",
-          "adapter": "adapters/planner_cot"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/planner_cot",
+          "batch_size": 8
         },
         "cot": true
       },
@@ -238,13 +199,10 @@
         "type": "lora",
         "n_templates": 0,
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "mql_cust_random_k{k}_s{seed}",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/mql_cust_random_k{k}_s{seed}",
-          "adapter": "adapters/mql/cust_random_k{k}_s{seed}"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/mql/cust_random_k{k}_s{seed}",
+          "batch_size": 8
         }
       }
     },
@@ -253,13 +211,10 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "planner_cot",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/planner_cot",
-          "adapter": "adapters/planner_cot"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/planner_cot",
+          "batch_size": 8
         },
         "cot": true
       },
@@ -267,13 +222,10 @@
         "type": "lora",
         "n_templates": 4,
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "mql_custtpl_k{k}_s{seed}",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/mql_custtpl_k{k}_s{seed}",
-          "adapter": "adapters/mql/custtpl_k{k}_s{seed}"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/mql/custtpl_k{k}_s{seed}",
+          "batch_size": 8
         }
       }
     },
@@ -282,13 +234,10 @@
       "type": "two_stage",
       "planner": {
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
-          "model": "planner_cot",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/planner_cot",
-          "adapter": "adapters/planner_cot"
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "adapter": "adapters/planner_cot",
+          "batch_size": 8
         },
         "cot": true
       },
@@ -297,12 +246,9 @@
         "type": "template",
         "n_templates": 4,
         "client": {
-          "backend": "openai",
-          "base_url": "http://localhost:8000/v1",
-          "api_key_env": "VLLM_API_KEY",
+          "backend": "hf",
           "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "base_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
-          "cache_dir": "data/cache/llm/Qwen_Qwen2.5-Coder-7B-Instruct"
+          "batch_size": 8
         }
       }
     }
