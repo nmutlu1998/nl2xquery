@@ -128,7 +128,7 @@ path.logs: /workspace/es-logs
 EOF
 mkdir -p es-data es-logs
 useradd -m es 2>/dev/null; chown -R es:es elasticsearch es-data es-logs
-su es -c "ES_JAVA_OPTS='-Xms2g -Xmx2g' /workspace/elasticsearch/bin/elasticsearch -d -p /workspace/es.pid"
+su es -c "ES_JAVA_OPTS='-Xms2g -Xmx2g' /workspace/elasticsearch/bin/elasticsearch -d -p /workspace/es-logs/es.pid"
 sleep 30 && curl -s localhost:9200 | head -5
 ```
 
@@ -169,7 +169,7 @@ shipped configs use `"env:MONGO_URI|mongodb://localhost:27017"` and
 ```bash
 source /workspace/env.sh
 /workspace/mongodb/bin/mongod --dbpath /workspace/mongo-data --fork --logpath /workspace/mongod.log
-su es -c "ES_JAVA_OPTS='-Xms2g -Xmx2g' /workspace/elasticsearch/bin/elasticsearch -d -p /workspace/es.pid"
+su es -c "ES_JAVA_OPTS='-Xms2g -Xmx2g' /workspace/elasticsearch/bin/elasticsearch -d -p /workspace/es-logs/es.pid"
 python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
 ```
 
