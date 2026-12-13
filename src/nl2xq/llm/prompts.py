@@ -25,8 +25,19 @@ LANG = {
     "sparql": ("SPARQL query", "Write one SPARQL SELECT query with the given prefixes."),
 }
 
-PLAN_SPEC = "\n".join(l for l in (GRAMMAR_DOC or "").splitlines()
-                      if l.strip() and not l.startswith("Textual grammar"))
+def _plan_spec(doc: str) -> str:
+    """The grammar block of ``nl2xq.ir.grammar``'s docstring, without the
+    developer prose around it, plus the two rules the model needs."""
+    lines = doc.splitlines()
+    start = next(i for i, l in enumerate(lines) if l.strip().startswith("FROM <entity>"))
+    end = next(i for i, l in enumerate(lines) if l.strip().startswith("<value>"))
+    body = "\n".join(l[4:] if l.startswith("    ") else l for l in lines[start:end + 1] if l.strip())
+    return ("Plan language (one clause per line, in this order):\n" + body + "\n"
+            "In multi-entity plans prefix every reference with its entity. "
+            "An alias from AS may be used in HAVING and ORDER BY.")
+
+
+PLAN_SPEC = _plan_spec(GRAMMAR_DOC or "")
 
 
 def fence(text: str, lang: str = "") -> str:
