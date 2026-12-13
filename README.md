@@ -220,6 +220,13 @@ Notlar:
   `--alias-source` ile orijinal Text2Cypher dosyasından eşleştirilir. Yürütücü
   `"demo_aliases": true` ile demo sunucusundaki her veritabanına kendi adıyla bağlanır.
 
+### Adapter'ları tek tek eğitmek (notebook)
+
+`notebooks/training/` altında her adapter türü için bir notebook var (Spider NL→SQL,
+planlayıcı, ve her dil için direct LoRA / sequential FT / LoRA customizer). İlk hücrede
+`K` ve `SEED` seçilir, hücreler sırayla çalıştırılır; `train_all.sh` gerekmez. Sıra ve
+adapter sayıları: [`notebooks/training/README.md`](notebooks/training/README.md).
+
 ### vLLM sunucusu olmadan (yalnızca PyTorch)
 
 Config'e iki satır eklenirse tüm Qwen istemcileri sunucu yerine süreç içinde

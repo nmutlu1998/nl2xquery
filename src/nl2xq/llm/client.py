@@ -103,8 +103,9 @@ class HFClient(LLMClient):
             tok.padding_side = "left"
             if tok.pad_token is None:
                 tok.pad_token = tok.eos_token
-            m = AutoModelForCausalLM.from_pretrained(model, torch_dtype=getattr(torch, dtype),
-                                                     device_map=device_map)
+            from nl2xq.training.lora import dtype_kw
+            m = AutoModelForCausalLM.from_pretrained(model, device_map=device_map,
+                                                     **dtype_kw(getattr(torch, dtype)))
             _HF_BASES[key] = {"tok": tok, "model": m.eval(), "adapters": set()}
         self.base = _HF_BASES[key]
         self.tok = self.base["tok"]

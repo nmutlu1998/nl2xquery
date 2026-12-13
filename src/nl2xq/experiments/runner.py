@@ -262,33 +262,73 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
 
 
 # ================================================================= prepare
-def prepare(config: str | Path) -> Path:
-    """Write SFT jsonl files, LoRA configs and ``train_all.sh`` for every adapter
-    referenced by the config (direct LoRA / sequential FT / LoRA customizer)."""
-    cfg = json.loads(Path(config).read_text())
+ROLES = ("sql", "planner", "direct", "seq_ft", "customizer")
+
+
+class AdapterJob:
+    """One LoRA adapter to train: where its data goes, how to build it, and the
+    LoRA config (``nl2xq.training.lora.LoRAConfig`` fields)."""
+
+    def __init__(self, role: str, train_file: Path, lora: dict[str, Any], build, k: Any = None,
+                 seed: int = 0, served_name: str | None = None, method: str | None = None):
+        self.role, self.train_file, self.lora, self._build = role, train_file, lora, build
+        self.k, self.seed, self.served_name, self.method = k, seed, served_name, method
+
+    @property
+    def adapter(self) -> str:
+        return self.lora["output_dir"]
+
+    def build(self) -> int:
+        """Write the SFT jsonl; returns the number of records."""
+        self.train_file.parent.mkdir(parents=True, exist_ok=True)
+        recs = self._build()
+        write_jsonl(self.train_file, recs)
+        cfile = self.train_file.with_suffix(".lora.json")
+        cfile.write_text(json.dumps(self.lora, indent=2))
+        return len(recs)
+
+    def __repr__(self) -> str:
+        return (f"AdapterJob({self.role}, method={self.method}, k={self.k}, seed={self.seed}, "
+                f"adapter={self.adapter})")
+
+
+def adapter_jobs(config: str | Path | dict[str, Any]) -> list[AdapterJob]:
+    """Every adapter referenced by an experiment config (nothing is written)."""
+    cfg = config if isinstance(config, dict) else json.loads(Path(config).read_text())
     base = Path(cfg.get("base_dir", "."))
     ctx = Context(cfg, base)
     tr = cfg.get("training", {})
     out = base / tr.get("data_dir", f"runs/{cfg['name']}/sft")
-    out.mkdir(parents=True, exist_ok=True)
     lora_defaults = tr.get("lora", {})
-    jobs: list[str] = []
+    jobs: list[AdapterJob] = []
     written: set[str] = set()
 
-    def job(train_file: Path, out_dir: str, init: str | None, seed: int, model: str) -> None:
+    def lora(train_file: Path, out_dir: str, init: str | None, seed: int, model: str) -> dict[str, Any]:
         c = {"base_model": model, "train_file": str(train_file), "output_dir": out_dir, "seed": seed,
              **lora_defaults}
         if init:
             c["init_adapter"] = init
-        cfile = train_file.with_suffix(".lora.json")
-        cfile.write_text(json.dumps(c, indent=2))
-        jobs.append(f"python -m nl2xq.training.lora --config {shlex.quote(str(cfile))}")
+        return c
+
+    for key, role in (("sql_data", "sql"), ("planner_data", "planner")):
+        target = tr.get(f"{role}_adapter")
+        if tr.get(key) and target:
+            def build(role=role, key=key):
+                exs = load_examples(base / tr[key])
+                sch = load_schemas(str(base / tr["sql_schemas"])) if tr.get("sql_schemas") else {}
+                return (planner_records(exs, sch, tr.get("planner_cot", True)) if role == "planner"
+                        else sql_records(exs, sch))
+            f = out / f"{role}.jsonl"
+            model = tr.get(f"{role}_model", lora_defaults.get("base_model", ""))
+            jobs.append(AdapterJob(role, f, lora(f, target, None, 0, model), build,
+                                   served_name=Path(target).name))
+            written.add(target)
 
     for spec in cfg["methods"]:
         t = spec["type"]
         inner = spec["base"] if t == "self_consistency" else spec
         it = inner["type"]
-        role = ("direct" if it in LORA_TYPES else
+        role = ("seq_ft" if it == "seq_ft" else "direct" if it in LORA_TYPES else
                 "customizer" if it == "two_stage" and inner["customizer"]["type"] == "lora" else None)
         if role is None:
             continue
@@ -296,40 +336,66 @@ def prepare(config: str | Path) -> Path:
         for k in ks:
             for seed in inner.get("seeds", cfg.get("seeds", [0])):
                 s = _fmt(copy.deepcopy(inner), k=k, seed=seed, lang=ctx.language, exp=cfg["name"])
-                strategy = s.get("selection", cfg.get("selection", "diverse"))
-                pool = ctx.pool(k, seed, strategy)
-                client = s["client"] if role == "direct" else s["customizer"]["client"]
+                client = s["client"] if role in ("direct", "seq_ft") else s["customizer"]["client"]
                 adapter = client.get("adapter")
-                model = client.get("base_model") or client.get("model")
                 if not adapter or adapter in written:
                     continue
                 written.add(adapter)
-                f = out / f"{role}_{ctx.language}_{strategy}_k{k}_s{seed}.jsonl"
-                if role == "direct":
-                    write_jsonl(f, direct_records(pool, ctx.schemas))
-                else:
-                    nt = s["customizer"].get("n_templates", 0)
-                    tf = templates_for_training(ctx.library(pool, f"pool-{k}-{seed}-{strategy}"), ctx.schemas, nt) \
-                        if nt else None
-                    write_jsonl(f, customizer_records(pool, ctx.schemas, tf))
+                strategy = s.get("selection", cfg.get("selection", "diverse"))
+                model = client.get("base_model") or client.get("model")
                 init = None
-                if it == "seq_ft":
+                if role == "seq_ft":
                     init = tr.get("sql_adapter")
                     if not init:
                         raise ValueError("seq_ft needs training.sql_adapter (stage-1 NL->SQL adapter)")
-                job(f, adapter, init, seed, model)
-    # planner + stage-1 SQL adapter data from SQL corpora (if provided)
-    for key, role in (("planner_data", "planner"), ("sql_data", "sql")):
-        if tr.get(key):
-            exs = load_examples(base / tr[key])
-            sch = load_schemas(str(base / tr["sql_schemas"])) if tr.get("sql_schemas") else {}
-            recs = planner_records(exs, sch, tr.get("planner_cot", True)) if role == "planner" else sql_records(exs, sch)
-            f = out / f"{role}.jsonl"
-            write_jsonl(f, recs)
-            target = tr.get(f"{role}_adapter")
-            if target:
-                job(f, target, None, 0, tr.get(f"{role}_model", lora_defaults.get("base_model", "")))
+                # seq-FT stage 2 trains on the same records as direct LoRA, under its own file
+                # name so the two .lora.json configs do not overwrite each other
+                f = out / f"{ctx.language}_{Path(adapter).name}.jsonl"   # unique per adapter
+
+                def build(role=role, k=k, seed=seed, strategy=strategy, s=s):
+                    pool = ctx.pool(k, seed, strategy)
+                    if role in ("direct", "seq_ft"):
+                        return direct_records(pool, ctx.schemas)
+                    nt = s["customizer"].get("n_templates", 0)
+                    tf = templates_for_training(ctx.library(pool, f"pool-{k}-{seed}-{strategy}"),
+                                                ctx.schemas, nt) if nt else None
+                    return customizer_records(pool, ctx.schemas, tf)
+                jobs.append(AdapterJob(role, f, lora(f, adapter, init, seed, model), build, k, seed,
+                                       client.get("model"), spec["name"]))
+    return jobs
+
+
+def find_job(config: str | Path | dict[str, Any], role: str, k: Any = None, seed: int = 0,
+             method: str | None = None) -> AdapterJob:
+    """The adapter of ``role`` (sql | planner | direct | seq_ft | customizer) for
+    k/seed; ``method`` (the method name in the config) picks between several
+    adapters of the same role, e.g. in the ablation config."""
+    if role not in ROLES:
+        raise ValueError(f"role must be one of {ROLES}")
+    jobs = adapter_jobs(config)
+    for j in jobs:
+        if j.role == role and (role in ("sql", "planner") or (str(j.k) == str(k) and j.seed == seed)) \
+                and (method is None or j.method == method):
+            return j
+    have = sorted({(j.role, str(j.method), str(j.k), j.seed) for j in jobs})
+    raise KeyError(f"no {role} adapter for k={k}, seed={seed} in this config; available: {have}")
+
+
+def prepare(config: str | Path) -> Path:
+    """Write SFT jsonl files, LoRA configs and ``train_all.sh`` for every adapter
+    referenced by the config (direct LoRA / sequential FT / LoRA customizer,
+    plus the stage-1 SQL and planner adapters). The SQL adapter comes first
+    because sequential FT starts from it."""
+    cfg = json.loads(Path(config).read_text())
+    base = Path(cfg.get("base_dir", "."))
+    out = base / cfg.get("training", {}).get("data_dir", f"runs/{cfg['name']}/sft")
+    out.mkdir(parents=True, exist_ok=True)
+    cmds = []
+    for j in adapter_jobs(cfg):
+        j.build()
+        cmds.append(f"python -m nl2xq.training.lora --config "
+                    f"{shlex.quote(str(j.train_file.with_suffix('.lora.json')))}")
     script = out / "train_all.sh"
-    script.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + "\n".join(jobs) + "\n")
+    script.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + "\n".join(cmds) + "\n")
     script.chmod(0o755)
     return script

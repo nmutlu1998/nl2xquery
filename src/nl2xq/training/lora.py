@@ -75,17 +75,28 @@ class Collator:
                 "labels": pad("labels", -100)}
 
 
-def train(cfg: LoRAConfig) -> str:
-    import torch
-    from peft import LoraConfig as PeftLoraConfig
-    from peft import PeftModel, get_peft_model
-    from transformers import (AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments,
-                              set_seed)
+def dtype_kw(dtype) -> dict[str, Any]:
+    """``dtype=`` (transformers >= 4.56) or ``torch_dtype=`` (older)."""
+    import transformers
+    try:
+        major, minor = (int(x) for x in str(transformers.__version__).split(".")[:2])
+    except (AttributeError, ValueError):
+        return {"dtype": dtype}
+    return {"dtype": dtype} if (major, minor) >= (4, 56) else {"torch_dtype": dtype}
 
-    set_seed(cfg.seed)
+
+# The steps below are what :func:`train` runs; the training notebooks call them
+# one cell at a time.
+def load_tokenizer(cfg: LoRAConfig):
+    from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(cfg.base_model)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
+    return tok
+
+
+def load_features(cfg: LoRAConfig, tok) -> tuple[list[dict], list[dict] | None, dict[str, Any]]:
+    """Tokenised train (and eval) features plus length statistics."""
     recs = list(read_jsonl(cfg.train_file))
     random.Random(cfg.seed).shuffle(recs)
     if cfg.limit:
@@ -94,9 +105,25 @@ def train(cfg: LoRAConfig) -> str:
     eval_feats = None
     if cfg.eval_file:
         eval_feats = [f for f in (tokenize_record(tok, r, cfg.max_len) for r in read_jsonl(cfg.eval_file)) if f]
+    if recs and not feats:
+        raise ValueError(f"all {len(recs)} records have prompts longer than max_len={cfg.max_len}: raise max_len")
+    lens = sorted(len(f["input_ids"]) for f in feats) or [0]
+    stats = {"records": len(recs), "kept": len(feats), "dropped_too_long": len(recs) - len(feats),
+             "truncated": sum(1 for x in lens if x >= cfg.max_len),
+             "len_median": lens[len(lens) // 2], "len_max": lens[-1],
+             "target_tokens": sum(sum(1 for t in f["labels"] if t != -100) for f in feats)}
+    return feats, eval_feats, stats
 
+
+def load_model(cfg: LoRAConfig):
+    """Base model with a fresh LoRA, or continuing ``init_adapter`` (sequential FT)."""
+    import torch
+    from peft import LoraConfig as PeftLoraConfig
+    from peft import PeftModel, get_peft_model
+    from transformers import AutoModelForCausalLM, set_seed
+    set_seed(cfg.seed)
     model = AutoModelForCausalLM.from_pretrained(
-        cfg.base_model, torch_dtype=torch.bfloat16 if cfg.bf16 else torch.float32)
+        cfg.base_model, device_map="auto", **dtype_kw(torch.bfloat16 if cfg.bf16 else torch.float32))
     if cfg.gradient_checkpointing:
         model.gradient_checkpointing_enable()
         model.enable_input_require_grads()
@@ -106,24 +133,45 @@ def train(cfg: LoRAConfig) -> str:
         model = get_peft_model(model, PeftLoraConfig(
             r=cfg.r, lora_alpha=cfg.alpha, lora_dropout=cfg.dropout, target_modules=cfg.target_modules,
             task_type="CAUSAL_LM"))
-    eff_bs = cfg.batch_size * cfg.grad_accum
-    steps_per_epoch = max(1, math.ceil(len(feats) / eff_bs))
-    epochs = max(cfg.epochs, cfg.min_steps / steps_per_epoch)
-    args = TrainingArguments(
+    return model
+
+
+def effective_epochs(cfg: LoRAConfig, n_feats: int) -> float:
+    """``epochs``, raised so that small-k runs still get ``min_steps`` optimizer steps."""
+    steps_per_epoch = max(1, math.ceil(n_feats / (cfg.batch_size * cfg.grad_accum)))
+    return max(cfg.epochs, cfg.min_steps / steps_per_epoch)
+
+
+def make_trainer(cfg: LoRAConfig, model, tok, feats, eval_feats=None):
+    from transformers import Trainer, TrainingArguments
+    epochs = effective_epochs(cfg, len(feats))
+    total_steps = math.ceil(max(1, math.ceil(len(feats) / (cfg.batch_size * cfg.grad_accum))) * epochs)
+    args = TrainingArguments(   # warmup as steps: `warmup_ratio` was removed in transformers 5
         output_dir=cfg.output_dir, per_device_train_batch_size=cfg.batch_size,
-        gradient_accumulation_steps=cfg.grad_accum, learning_rate=cfg.lr, num_train_epochs=epochs,
-        warmup_ratio=cfg.warmup_ratio, weight_decay=cfg.weight_decay, lr_scheduler_type="cosine",
+        gradient_accumulation_steps=cfg.grad_accum, learning_rate=cfg.lr,
+        num_train_epochs=epochs, warmup_steps=int(cfg.warmup_ratio * total_steps),
+        weight_decay=cfg.weight_decay, lr_scheduler_type="cosine",
         logging_steps=10, save_strategy="no", eval_strategy="epoch" if eval_feats else "no",
         bf16=cfg.bf16, seed=cfg.seed, report_to=[], remove_unused_columns=False)
-    trainer = Trainer(model=model, args=args, train_dataset=feats, eval_dataset=eval_feats,
-                      data_collator=Collator(tok.pad_token_id))
-    trainer.train()
+    return Trainer(model=model, args=args, train_dataset=feats, eval_dataset=eval_feats,
+                   data_collator=Collator(tok.pad_token_id))
+
+
+def save_adapter(cfg: LoRAConfig, model, tok, n_train: int) -> str:
     out = Path(cfg.output_dir)
     model.save_pretrained(out)
     tok.save_pretrained(out)
     (out / "nl2xq_train_config.json").write_text(json.dumps(
-        {**asdict(cfg), "n_train": len(feats), "effective_epochs": epochs}, indent=2))
+        {**asdict(cfg), "n_train": n_train, "effective_epochs": effective_epochs(cfg, n_train)}, indent=2))
     return str(out)
+
+
+def train(cfg: LoRAConfig) -> str:
+    tok = load_tokenizer(cfg)
+    feats, eval_feats, _ = load_features(cfg, tok)
+    model = load_model(cfg)
+    make_trainer(cfg, model, tok, feats, eval_feats).train()
+    return save_adapter(cfg, model, tok, len(feats))
 
 
 def main() -> None:

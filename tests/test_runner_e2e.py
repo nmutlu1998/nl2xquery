@@ -72,5 +72,27 @@ def test_run_report_prepare(tmp_path):
     script = prepare(cfg)
     lines = script.read_text().splitlines()
     assert sum("nl2xq.training.lora" in l for l in lines) == 2        # k=2 x 2 seeds
-    lora_cfg = json.loads((script.parent / "direct_mql_diverse_k2_s1.lora.json").read_text())
+    lora_cfg = json.loads((script.parent / "mql_direct_mql_k2_s1.lora.json").read_text())
     assert lora_cfg["output_dir"] == "adapters/direct_mql_k2_s1" and lora_cfg["epochs"] == 3
+
+
+def test_find_job_builds_one_adapter(tmp_path):
+    import pytest
+    from nl2xq.experiments.runner import adapter_jobs, find_job
+    cfg = setup(tmp_path)
+    d = json.loads(cfg.read_text())
+    d["methods"].append({"name": "seq_ft", "type": "seq_ft", "ks": [2],
+                         "client": {"backend": "mock", "reply": "x", "model": "base-model",
+                                    "adapter": "adapters/seqft_{lang}_k{k}_s{seed}"}})
+    d["training"]["sql_adapter"] = "adapters/sql_stage1"
+    cfg.write_text(json.dumps(d))
+    roles = sorted((j.role, str(j.k), j.seed) for j in adapter_jobs(cfg))
+    assert roles == [("direct", "2", 0), ("direct", "2", 1), ("seq_ft", "2", 0), ("seq_ft", "2", 1)]
+    job = find_job(cfg, "seq_ft", 2, 1)
+    assert job.lora["init_adapter"] == "adapters/sql_stage1" and not job.train_file.exists()
+    assert job.build() == 2 and job.train_file.exists()
+    assert json.loads(job.train_file.with_suffix(".lora.json").read_text())["output_dir"] == "adapters/seqft_mql_k2_s1"
+    direct = find_job(cfg, "direct", 2, 1)
+    assert direct.train_file != job.train_file             # no clash between the two configs
+    with pytest.raises(KeyError, match="available"):
+        find_job(cfg, "direct", 50, 0)
