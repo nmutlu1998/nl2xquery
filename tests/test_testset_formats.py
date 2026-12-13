@@ -202,3 +202,30 @@ def test_category_directory_loading(tmp_path):
     (m / "notes.csv").write_text("x\n")
     with pytest.raises(ValueError, match="not categories"):
         load_m2q2(m)
+
+
+def test_alias_fallbacks(tmp_path):
+    import csv as _csv
+    src_test, src_train = tmp_path / "orig_test.csv", tmp_path / "orig_train.csv"
+    cols = ["question", "cypher", "schema", "database_reference_alias"]
+    for path, rows in ((src_test, [["Q1", "MATCH (n) RETURN n", "S-movies", "movies"],
+                                   ["Q2", "MATCH (m) RETURN m", "S-x", ""]]),
+                       (src_train, [["Q3", "MATCH (p) RETURN p", "S-twitter", "twitter"]])):
+        with open(path, "w", newline="") as f:
+            w = _csv.writer(f)
+            w.writerow(cols)
+            w.writerows(rows)
+    test = tmp_path / "t.csv"
+    with open(test, "w", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(["category", "question", "cypher", "schema"])
+        w.writerows([["filtering", "Q1", "MATCH  (n) RETURN n", "S-movies"],      # exact
+                     ["filtering", "Q3", "MATCH (p) RETURN p.name", "other"],     # question
+                     ["filtering", "new q", "MATCH (z) RETURN z", "S-movies"],    # schema
+                     ["filtering", "Q2", "MATCH (m) RETURN m", "S-x"],            # no alias in source
+                     ["filtering", "Q9", "MATCH (k) RETURN k", "S-none"]])        # not found
+    exs, _ = load_text2cypher(test, f"{src_test},{src_train}")
+    assert [e.db_id for e in exs[:3]] == ["movies", "twitter", "movies"]
+    assert all(e.db_id.startswith("schema-") for e in exs[3:])
+    assert load_text2cypher.alias_stats == {"exact": 1, "question": 1, "schema": 1,
+                                            "found_without_alias": 1, "not_found": 1}

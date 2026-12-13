@@ -29,6 +29,10 @@ def cmd_load(a):
             print(f"paired with MQL by question: {sum(1 for e in exs if e.meta.get('mql_id'))}/{len(exs)}")
     else:
         exs, schemas = load_text2cypher(a.input, a.alias_source, a.id_prefix or "t2c-")
+        st = getattr(load_text2cypher, "alias_stats", {})
+        if st:
+            n_db = sum(1 for e in exs if e.db_id and not e.db_id.startswith("schema-"))
+            print(f"database alias: {n_db}/{len(exs)} rows; how matched: {st}")
     save_examples(a.output, exs)
     if Path(a.input).is_dir():
         from collections import Counter
@@ -301,8 +305,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--id-prefix", help="example id prefix (use distinct ones for train/test files)")
     p.add_argument("--db-id", help="database id for rows without one (e.g. sample_mflix)")
     p.add_argument("--pair-with", help="es: MQL examples jsonl to pair with by question text")
-    p.add_argument("--alias-source", help="text2cypher: original release file with "
-                   "database_reference_alias, to recover aliases by (question, cypher)")
+    p.add_argument("--alias-source", help="text2cypher: original release file(s) with "
+                   "database_reference_alias, comma-separated (e.g. the test and train parquet); "
+                   "matched by (question, cypher), then question, then schema text")
     p.set_defaults(fn=cmd_load)
 
     p = sub.add_parser("infer-schema", help="schema from documents dir or ES mappings")

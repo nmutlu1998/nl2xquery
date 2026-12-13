@@ -5,6 +5,7 @@ keys. Supported files: ``.json`` (list), ``.jsonl``, ``.csv``, ``.parquet``.
 """
 from __future__ import annotations
 
+from collections import Counter
 import csv
 import hashlib
 import json
@@ -186,26 +187,63 @@ def schema_issues(schema_text: str, data_source: str | None = None) -> list[str]
     return out
 
 
-def _alias_index(path: str | Path) -> dict[tuple[str, str], str]:
-    idx = {}
-    for row in read_rows(path):
-        alias = row.get("database_reference_alias")
-        q, cy = _first(row, Q_KEYS), _first(row, QUERY_KEYS["cypher"])
-        if alias and q and cy:
-            idx[(" ".join(str(q).split()), " ".join(str(cy).split()))] = str(alias)
-    return idx
+def _ws(x: Any) -> str:
+    return " ".join(str(x).split())
 
 
-def load_text2cypher(path: str | Path, alias_source: str | Path | None = None,
+class _AliasIndex:
+    """Database aliases from original Text2Cypher release file(s), looked up by
+    (question, cypher), then by question alone, then by schema text (each demo
+    database has one schema). A key is used only if it points to one alias."""
+
+    def __init__(self, paths: str | Path | list) -> None:
+        if isinstance(paths, (str, Path)):
+            paths = [p for p in str(paths).split(",") if p.strip()]
+        self.pair: dict[tuple[str, str], set] = {}
+        self.question: dict[str, set] = {}
+        self.schema: dict[str, set] = {}
+        for path in paths:
+            for row in read_rows(path):
+                q, cy = _first(row, Q_KEYS), _first(row, QUERY_KEYS["cypher"])
+                if not q or not cy:
+                    continue
+                alias = row.get("database_reference_alias")
+                alias = str(alias) if alias and str(alias).lower() not in ("nan", "none") else None
+                self.pair.setdefault((_ws(q), _ws(cy)), set()).add(alias)
+                if alias:
+                    self.question.setdefault(_ws(q), set()).add(alias)
+                    if row.get("schema"):
+                        self.schema.setdefault(_ws(row["schema"]), set()).add(alias)
+
+    def lookup(self, q: Any, cy: Any, schema: Any) -> tuple[str | None, str]:
+        hit = self.pair.get((_ws(q), _ws(cy)))
+        named = {a for a in hit or () if a}
+        if len(named) == 1:
+            return next(iter(named)), "exact"
+        for how, table, key in (("question", self.question, _ws(q)),
+                                ("schema", self.schema, _ws(schema or ""))):
+            cands = table.get(key) or set()
+            if key and len(cands) == 1:
+                return next(iter(cands)), how
+        if hit is not None:
+            return None, "found_without_alias"
+        return None, "not_found"
+
+
+def load_text2cypher(path: str | Path, alias_source: str | Path | list | None = None,
                      prefix: str = "t2c-") -> tuple[list[Example], dict[str, Schema]]:
     """Neo4j Text2Cypher (2024/2025). Returns examples and per-database schemas
     parsed from the ``schema`` column. If the file has no
     ``database_reference_alias`` column, ``alias_source`` (the original
     Text2Cypher release, e.g. its test parquet) is used to recover it by
-    matching (question, cypher); it is what the Neo4j demo server needs for
-    execution. Remaining rows get a synthetic db id from the schema text hash."""
+    matching (question, cypher), then the question alone, then the schema text;
+    several files may be given (list or comma-separated). It is what the Neo4j
+    demo server needs for execution. Remaining rows get a synthetic db id from
+    the schema text hash. How each row was matched is counted in
+    ``load_text2cypher.alias_stats``."""
     rows = read_rows(path)
-    aliases = _alias_index(alias_source) if alias_source else {}
+    aliases = _AliasIndex(alias_source) if alias_source else None
+    stats: Counter = Counter()
     exs: list[Example] = []
     schemas: dict[str, Schema] = {}
     for i, row in enumerate(rows):
@@ -214,8 +252,11 @@ def load_text2cypher(path: str | Path, alias_source: str | Path | None = None,
             continue
         stext = row.get("schema") or ""
         db = _first(row, ["database_reference_alias", "db_id", "database"])
-        if not db and aliases:
-            db = aliases.get((" ".join(str(q).split()), " ".join(str(cy).split())))
+        if db:
+            stats["in_file"] += 1
+        elif aliases is not None:
+            db, how = aliases.lookup(q, cy, stext)
+            stats[how] += 1
         if not db:
             db = "schema-" + hashlib.md5(stext.encode()).hexdigest()[:10] if stext else ""
         db = str(db)
@@ -227,4 +268,5 @@ def load_text2cypher(path: str | Path, alias_source: str | Path | None = None,
                             "orig_split": row.get("split") or row.get("type"),
                             "category": row.get("category"),
                             "schema_issues": schema_issues(stext, row.get("data_source"))}))
+    load_text2cypher.alias_stats = dict(stats)  # type: ignore[attr-defined]
     return exs, schemas
