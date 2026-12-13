@@ -229,3 +229,32 @@ def test_alias_fallbacks(tmp_path):
     assert all(e.db_id.startswith("schema-") for e in exs[3:])
     assert load_text2cypher.alias_stats == {"exact": 1, "question": 1, "schema": 1,
                                             "found_without_alias": 1, "not_found": 1}
+
+
+def test_demo_alias_prefix_is_stripped(monkeypatch):
+    import contextlib
+    import sys
+    import types
+    seen = {}
+
+    class Session:
+        def run(self, q):
+            return iter([])
+
+    def driver(uri, auth):
+        seen["auth"] = auth
+        d = types.SimpleNamespace()
+
+        @contextlib.contextmanager
+        def session(database, default_access_mode):
+            seen["database"] = database
+            yield Session()
+        d.session = session
+        return d
+    fake = types.SimpleNamespace(GraphDatabase=types.SimpleNamespace(driver=driver),
+                                 READ_ACCESS="r", Query=lambda q, timeout: q)
+    monkeypatch.setitem(sys.modules, "neo4j", fake)
+    from nl2xq.langs.cypher import Neo4jExecutor
+    ex = Neo4jExecutor("neo4j+s://demo", demo_aliases=True)
+    ex.execute("MATCH (n) RETURN n", "neo4jlabs_demo_db_movies")
+    assert seen == {"auth": ("movies", "movies"), "database": "movies"}

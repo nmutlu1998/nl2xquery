@@ -750,7 +750,9 @@ class Neo4jExecutor(Executor):
             if not db_id or db_id.startswith("schema-"):
                 raise QueryError(f"cypher: no database alias for {db_id!r} "
                                  "(load with --alias-source to recover it)")
-            uri, auth, database = self.uri, (db_id, db_id), db_id
+            # releases name them "neo4jlabs_demo_db_movies"; the server knows "movies"
+            name = db_id.removeprefix("neo4jlabs_demo_db_")
+            uri, auth, database = self.uri, (name, name), name
         else:
             uri, auth, database = self.uri, self.auth, db_id or None
         try:
