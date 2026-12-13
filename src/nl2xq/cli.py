@@ -182,17 +182,23 @@ def cmd_validate_es(a):
         es_exec = ElasticsearchExecutor(Elasticsearch(a.es_host), a.prefix_db,
                                         default_index=a.default_index)
     else:
+        if not a.docs:
+            raise SystemExit("validate-es: give --es-host (a running Elasticsearch) or --docs "
+                             "(documents for the in-memory engine)")
         from nl2xq.langs.es_engine import InMemoryES, InMemoryESExecutor
         es_exec = InMemoryESExecutor(InMemoryES(load_documents(a.docs), schemas), a.default_index)
     from nl2xq.data.loaders import pair_by_question
     n = pair_by_question(es_exs, mql_exs)
     if n:
         print(f"paired {n} ES examples with MQL by question text")
-    if a.mongo_uri:
-        import pymongo
-        mql_exec = MongoExecutor(pymongo.MongoClient(a.mongo_uri))
-    else:
+    if a.docs and not a.mongo_uri:
         mql_exec = MongoExecutor(mongomock_client(load_documents(a.docs)))
+    else:
+        import os
+        import pymongo
+        uri = a.mongo_uri or os.environ.get("MONGO_URI") or "mongodb://localhost:27017"
+        print(f"MongoDB: {uri.split('@')[-1]}")           # no password in the output
+        mql_exec = MongoExecutor(pymongo.MongoClient(uri))
     rep = validate(es_exs, {e.id: e for e in mql_exs}, es_exec, mql_exec)
     _dump({"summary": rep.summary(), "status": rep.status, "detail": rep.detail}, a.report)
     print(json.dumps(rep.summary(), indent=2))
