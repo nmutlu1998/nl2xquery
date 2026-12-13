@@ -27,9 +27,10 @@ class ValidationReport:
 
     def summary(self) -> dict[str, Any]:
         c = Counter(self.status.values())
-        n = len(self.status)
+        n_all = len(self.status)
+        n = n_all - c["unpaired"]          # rates are over the examples that have an MQL twin
         agree = c["agree"] + c["agree_empty"]
-        return {"n": n, "counts": {s: c[s] for s in STATUSES if c[s]},
+        return {"n": n_all, "n_paired": n, "counts": {s: c[s] for s in STATUSES if c[s]},
                 "agreement": agree / max(n, 1),
                 "agreement_non_empty": c["agree"] / max(n - c["agree_empty"], 1),
                 "empty_gold_share": c["agree_empty"] / max(n, 1)}
