@@ -96,3 +96,27 @@ def test_find_job_builds_one_adapter(tmp_path):
     assert direct.train_file != job.train_file             # no clash between the two configs
     with pytest.raises(KeyError, match="available"):
         find_job(cfg, "direct", 50, 0)
+
+
+def test_planner_adapter_named_only_by_a_method(tmp_path):
+    """The no-CoT planner of the ablations is trainable through find_job."""
+    from nl2xq.experiments.runner import find_job
+    cfg = setup(tmp_path)
+    d = json.loads(cfg.read_text())
+    plans = tmp_path / "plans.jsonl"
+    plans.write_text(json.dumps({"id": "spider-0", "question": "How many heads?", "query": "SELECT count(*) FROM head",
+                                 "language": "sql", "db_id": "d", "meta": {"gold_plan": "FROM head\nSELECT COUNT(*)",
+                                                                           "cot": "Entities: head"}}) + "\n")
+    d["training"].update({"planner_data": str(plans), "planner_adapter": "adapters/planner_cot"})
+    d["methods"].append({"name": "planner_nocot+rule", "type": "two_stage", "ks": [0],
+                         "planner": {"client": {"backend": "mock", "reply": "x", "model": "m",
+                                                "adapter": "adapters/planner_nocot"}, "cot": False},
+                         "customizer": {"type": "rule", "n_templates": 0}})
+    cfg.write_text(json.dumps(d))
+    main = find_job(cfg, "planner")
+    nocot = find_job(cfg, "planner", method="planner_nocot+rule")
+    assert main.adapter == "adapters/planner_cot" and nocot.adapter == "adapters/planner_nocot"
+    assert nocot.build() == 1
+    rec = json.loads(nocot.train_file.read_text())
+    assert "<think>" not in rec["messages"][-1]["content"]
+    assert main.build() == 1 and "<think>" in json.loads(main.train_file.read_text())["messages"][-1]["content"]

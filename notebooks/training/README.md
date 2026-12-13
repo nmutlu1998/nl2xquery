@@ -15,6 +15,7 @@ Set `K` / `SEED` in the first code cell, run all cells, then change them and
 | 6 | `20_es_*`, `21_es_*`, `22_es_*` | same three for Elasticsearch | 9 each | as above |
 | 7 | `30_cypher_*`, `31_cypher_*`, `32_cypher_*` | same three for Cypher | 9 each | as above |
 | opt. | `40_mql_ablation_customizers.ipynb` | random-k / with-templates customizers | 6 each | as above |
+| opt. | `02_planner_cot.ipynb` with `CONFIG = "configs/mql_ablations.json"`, `METHOD = "planner_nocot+template"` | `adapters/planner_nocot` (planner without `<think>`) | 1 | `nl2xq sql-corpus` |
 
 `K` is `50`, `200` or `"full"`; `SEED` is `0`, `1` or `2` (the values of the config).
 Notebooks 01 and 02 are shared by all three languages: train them once.

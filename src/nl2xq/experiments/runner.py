@@ -345,6 +345,26 @@ def adapter_jobs(config: str | Path | dict[str, Any]) -> list[AdapterJob]:
                                    served_name=Path(target).name))
             written.add(target)
 
+    # planners named by a method but not by the training block (e.g. the
+    # no-CoT planner of the ablations); trained on the same SQL corpus
+    for spec in cfg["methods"]:
+        inner = spec["base"] if spec["type"] == "self_consistency" else spec
+        ps = inner.get("planner") if inner["type"] == "two_stage" else None
+        adapter = ((ps or {}).get("client") or {}).get("adapter")
+        if not adapter or adapter in written or not tr.get("planner_data"):
+            continue
+        written.add(adapter)
+        use_cot = ps.get("cot", True)
+
+        def build_planner(use_cot=use_cot):
+            exs = load_examples(base / tr["planner_data"])
+            sch = load_schemas(str(base / tr["sql_schemas"])) if tr.get("sql_schemas") else {}
+            return planner_records(exs, sch, use_cot)
+        f = out / f"planner_{Path(adapter).name}.jsonl"
+        model = ps["client"].get("base_model") or ps["client"].get("model")
+        jobs.append(AdapterJob("planner", f, lora(f, adapter, None, 0, model), build_planner,
+                               served_name=Path(adapter).name, method=spec["name"]))
+
     for spec in cfg["methods"]:
         t = spec["type"]
         inner = spec["base"] if t == "self_consistency" else spec
