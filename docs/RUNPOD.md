@@ -113,7 +113,7 @@ The configs read `MONGO_URI`, so the password never goes into a config file.
 ### Elasticsearch with the `movies` index
 
 Elasticsearch refuses to run as root, so it gets its own user. Use an 8.x server
-(the Python client in `[exec]` is `elasticsearch>=8`; keep client and server on the
+(the Python client in `[exec]` is pinned to 8.x: a 9.x client sends headers an 8.x server rejects with `BadRequestError(400, None)`; keep client and server on the
 same major version).
 
 ```bash
