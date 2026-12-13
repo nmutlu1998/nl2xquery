@@ -220,6 +220,21 @@ Notlar:
   `--alias-source` ile orijinal Text2Cypher dosyasından eşleştirilir. Yürütücü
   `"demo_aliases": true` ile demo sunucusundaki her veritabanına kendi adıyla bağlanır.
 
+### vLLM sunucusu olmadan (yalnızca PyTorch)
+
+Config'e iki satır eklenirse tüm Qwen istemcileri sunucu yerine süreç içinde
+transformers + PEFT ile çalışır; `vllm serve` adımı gerekmez:
+
+```json
+"backend_override": "hf",
+"backend_options": {"batch_size": 8}
+```
+
+Temel model GPU'ya bir kez yüklenir, LoRA adapter'ları ona adla eklenip çağrı
+başına değiştirilir. DeepSeek gibi dış API istemcilerine dokunulmaz. Daha yavaştır
+(sürekli toplu üretim ve PagedAttention yok), özellikle self-consistency gibi
+çok örnekli yöntemlerde.
+
 ## Notlar / bilinçli tasarım kararları
 
 * Plan IR'ında alan yolları mantıksaldır (`cast.name`, `Person.name`); dizi/nested/ilişki bilgisi yalnızca

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -80,22 +81,61 @@ class MockClient(LLMClient):
         return [[Generation(t := self.fn(p, i), approx_tokens(t)) for i in range(n)] for p in prompts]
 
 
+_HF_BASES: dict[tuple, dict[str, Any]] = {}
+
+
 class HFClient(LLMClient):
+    """Plain PyTorch inference (transformers + PEFT), no server.
+
+    All HFClients with the same base model share **one** copy of its weights on
+    the GPU; LoRA adapters are attached to it by name and switched per call, so
+    running many adapters costs one 7B model plus a few MB per adapter.
+    """
+
     def __init__(self, model: str, adapter: str | None = None, dtype: str = "bfloat16",
                  device_map: str = "auto", batch_size: int = 8):
         super().__init__()
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
-        self.tok = AutoTokenizer.from_pretrained(model)
-        self.tok.padding_side = "left"
-        if self.tok.pad_token is None:
-            self.tok.pad_token = self.tok.eos_token
-        m = AutoModelForCausalLM.from_pretrained(model, torch_dtype=getattr(torch, dtype), device_map=device_map)
+        key = (model, dtype, device_map)
+        if key not in _HF_BASES:
+            tok = AutoTokenizer.from_pretrained(model)
+            tok.padding_side = "left"
+            if tok.pad_token is None:
+                tok.pad_token = tok.eos_token
+            m = AutoModelForCausalLM.from_pretrained(model, torch_dtype=getattr(torch, dtype),
+                                                     device_map=device_map)
+            _HF_BASES[key] = {"tok": tok, "model": m.eval(), "adapters": set()}
+        self.base = _HF_BASES[key]
+        self.tok = self.base["tok"]
+        self.adapter_name: str | None = None
         if adapter:
-            from peft import PeftModel
-            m = PeftModel.from_pretrained(m, adapter)
-        self.model = m.eval()
+            name = re.sub(r"\W", "_", str(adapter))
+            if name not in self.base["adapters"]:
+                from peft import PeftModel
+                m = self.base["model"]
+                if isinstance(m, PeftModel):
+                    m.load_adapter(adapter, adapter_name=name)
+                else:
+                    self.base["model"] = PeftModel.from_pretrained(m, adapter, adapter_name=name).eval()
+                self.base["adapters"].add(name)
+            self.adapter_name = name
         self.batch_size = batch_size
+
+    @property
+    def model(self):
+        return self.base["model"]
+
+    def _context(self):
+        """Activate this client's adapter (or none) on the shared model."""
+        import contextlib
+        m = self.model
+        if not self.base["adapters"]:
+            return contextlib.nullcontext()
+        if self.adapter_name is None:
+            return m.disable_adapter()
+        m.set_adapter(self.adapter_name)
+        return contextlib.nullcontext()
 
     def _generate(self, prompts, n, temperature, max_new_tokens, seed):
         import torch
@@ -106,7 +146,7 @@ class HFClient(LLMClient):
             chunk = prompts[i:i + self.batch_size]
             texts = [self.tok.apply_chat_template(p, tokenize=False, add_generation_prompt=True) for p in chunk]
             enc = self.tok(texts, return_tensors="pt", padding=True).to(self.model.device)
-            with torch.no_grad():
+            with torch.no_grad(), self._context():
                 gen = self.model.generate(
                     **enc, max_new_tokens=max_new_tokens, do_sample=temperature > 0,
                     temperature=temperature if temperature > 0 else None, top_p=0.95 if temperature > 0 else None,

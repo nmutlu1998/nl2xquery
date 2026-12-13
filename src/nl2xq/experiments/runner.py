@@ -106,6 +106,20 @@ class Context:
         self._libs: dict[str, TemplateLibrary] = {}
         attach_gold_plans(self.train, self.schemas)
 
+    def _local(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """``"backend_override": "hf"`` (or ``"vllm"``) in the config runs every
+        served-model client in-process instead: the base model is
+        ``base_model`` and the LoRA adapter is ``adapter`` (resolved against the
+        config directory). External APIs (e.g. DeepSeek) are left alone."""
+        target = self.cfg.get("backend_override")
+        if not target or spec.get("backend") != "openai" or "base_model" not in spec:
+            return spec
+        out: dict[str, Any] = {"backend": target, "model": spec["base_model"]}
+        if spec.get("adapter"):
+            out["adapter"] = str(self._p(spec["adapter"]))
+        out.update(self.cfg.get("backend_options", {}))
+        return out
+
     def _p(self, p: str) -> Path:
         q = Path(p)
         return q if q.is_absolute() else self.base / q
@@ -121,6 +135,7 @@ class Context:
         return self._executor
 
     def client(self, spec: dict[str, Any]) -> LLMClient:
+        spec = self._local(spec)
         key = json.dumps(spec, sort_keys=True)
         if key not in self._clients:
             self._clients[key] = make_client(spec)
