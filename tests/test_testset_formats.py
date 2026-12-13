@@ -258,3 +258,19 @@ def test_demo_alias_prefix_is_stripped(monkeypatch):
     ex = Neo4jExecutor("neo4j+s://demo", demo_aliases=True)
     ex.execute("MATCH (n) RETURN n", "neo4jlabs_demo_db_movies")
     assert seen == {"auth": ("movies", "movies"), "database": "movies"}
+
+
+def test_cypher_relationship_variable_in_projection_is_unsupported():
+    import pytest
+    from nl2xq.data.schema import from_neo4j_text
+    from nl2xq.langs.base import QueryError, get_adapter
+    from nl2xq.methods.pipeline import attach_gold_plans
+    from nl2xq.data.examples import Example
+    sch = from_neo4j_text("movies", "Node properties:\nPerson {name: STRING}\nMovie {title: STRING}\n"
+                                    "The relationships:\n(:Person)-[:ACTED_IN]->(:Movie)")
+    q = "MATCH (p:Person)-[r:ACTED_IN]->(m:Movie) WITH r, m RETURN m.title ORDER BY r.since"
+    with pytest.raises(QueryError):
+        get_adapter("cypher").to_ir(q, sch)
+    exs = [Example("a", "q", q, "cypher", "movies"),
+           Example("b", "q", "MATCH (m:Movie) RETURN m.title", "cypher", "movies")]
+    assert attach_gold_plans(exs, {"movies": sch})["with_plan"] == 0.5

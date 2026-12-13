@@ -261,7 +261,10 @@ def cypher_to_ir(clauses: list[Any], schema: Schema | None = None) -> Plan:
             items: list[tuple[str, Any]] = []
             has_agg = False
             for e, alias in c.items:
-                if e[0] == "var" and (e[1] in ctx.var_label or isinstance(ctx.alias.get(e[1]), tuple)):
+                a_var = ctx.alias.get(e[1]) if e[0] == "var" else None
+                if isinstance(a_var, tuple) and a_var[0] == "rel" and e[1] not in ctx.var_label:
+                    raise UnsupportedQuery("cypher: relationship variable in WITH/RETURN")
+                if e[0] == "var" and (e[1] in ctx.var_label or isinstance(a_var, tuple)):
                     lab = ctx.var_label.get(e[1]) or ctx.alias[e[1]][1]
                     if c.kind == "with":
                         ctx.alias[alias or e[1]] = ("node", lab)

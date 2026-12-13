@@ -23,7 +23,7 @@ def attach_gold_plans(examples: list[Example], schemas: dict[str, Schema]) -> di
         try:
             e.meta["gold_plan"] = get_adapter(e.language).to_ir(e.query, schemas.get(e.db_id)).to_text()
             ok += 1
-        except QueryError:
+        except Exception:   # QueryError, or a converter bug: no plan, but keep going
             pass
     return {"n": len(examples), "with_plan": ok / max(len(examples), 1)}
 
