@@ -143,7 +143,12 @@ def cmd_index_es(a):
     from nl2xq.data.es_index import index_documents, mapping_from_schema
     from nl2xq.data.schema import load_schemas
     from nl2xq.experiments.runner import resolve_env
-    schema = load_schemas(a.schemas)[a.db_id]
+    path = Path(a.schemas)
+    if not path.exists() and not path.is_absolute():
+        # default path is relative to the repository; allow running from elsewhere
+        repo_path = Path(__file__).resolve().parents[2] / path
+        path = repo_path if repo_path.exists() else path
+    schema = load_schemas(str(path))[a.db_id]
     if a.docs:
         from nl2xq.data.validate_es import load_documents
         docs = load_documents(a.docs)[a.db_id][a.collection]
