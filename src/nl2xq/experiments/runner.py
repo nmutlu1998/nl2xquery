@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import json
 import shlex
+import time
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ from nl2xq.methods.customizer import (LoRACustomizer, RuleCustomizer, TemplateCu
 from nl2xq.methods.pipeline import TwoStage, attach_gold_plans
 from nl2xq.methods.planner import Planner
 from nl2xq.methods.self_consistency import SelfConsistency, budget_samples
+from nl2xq.progress import log
 from nl2xq.selection import select_k
 from nl2xq.templates.library import TemplateLibrary
 from nl2xq.training.sft_data import customizer_records, direct_records, planner_records, sql_records
@@ -262,6 +264,8 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
                 if (d / "metrics.json").exists() and not overwrite:
                     continue
                 d.mkdir(parents=True, exist_ok=True)
+                t_run = time.time()
+                log.info(f"=== {name} k={k} seed={seed}: start ({len(ctx.test)} test questions)")
                 s = _fmt(copy.deepcopy(spec), k=k, seed=seed, lang=ctx.language, exp=cfg["name"])
                 method = build_method(s, ctx, k, seed, d)
                 preds = method.predict(ctx.test, ctx.schemas)
@@ -278,7 +282,8 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
                 if any("plan" in p.extra for p in preds):
                     ea = analyse(ctx.test, preds, recs, ctx.schemas)
                     (d / "errors.json").write_text(json.dumps(ea, indent=2))
-                print(f"[{name} k={k} seed={seed}] ex_acc={m['ex_acc']:.3f} (n={m['n_gold_ok']})")
+                print(f"[{name} k={k} seed={seed}] ex_acc={m['ex_acc']:.3f} (n={m['n_gold_ok']}) "
+                      f"in {(time.time() - t_run) / 60:.1f} min", flush=True)
     return out_root
 
 

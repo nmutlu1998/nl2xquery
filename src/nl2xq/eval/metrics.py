@@ -52,8 +52,11 @@ def evaluate(examples: list[Example], preds: Iterable[Prediction], executor: Exe
     schemas = schemas or {}
     by_id = {p.id: p for p in preds}
     gc = gold_cache or GoldCache(executor)
+    from nl2xq.progress import Progress
+    prog = Progress(len(examples), "execute gold + predicted queries", unit="examples")
     out = []
     for ex in examples:
+        prog.update(1)
         kinds = structural_kinds(ex, schemas.get(ex.db_id))
         bucket = primary_bucket(kinds)
         g = gc.get(ex)

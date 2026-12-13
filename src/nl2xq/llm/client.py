@@ -15,6 +15,7 @@ import json
 import os
 import re
 import threading
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,6 +99,9 @@ class HFClient(LLMClient):
         from transformers import AutoModelForCausalLM, AutoTokenizer
         key = (model, dtype, device_map, load_in_4bit)
         if key not in _HF_BASES:
+            from nl2xq.progress import log
+            t0 = time.time()
+            log.info(f"loading base model {model}" + (" (4-bit)" if load_in_4bit else f" ({dtype})"))
             tok = AutoTokenizer.from_pretrained(model)
             tok.padding_side = "left"
             if tok.pad_token is None:
@@ -107,9 +111,11 @@ class HFClient(LLMClient):
             m = AutoModelForCausalLM.from_pretrained(model, device_map=device_map, **dtype_kw(dt),
                                                      **quant_kw(load_in_4bit, dt))
             _HF_BASES[key] = {"tok": tok, "model": m.eval(), "adapters": set()}
+            log.info(f"base model loaded in {time.time() - t0:.0f}s")
         self.base = _HF_BASES[key]
         self.tok = self.base["tok"]
         self.adapter_name: str | None = None
+        self.label = Path(str(adapter)).name if adapter else "base model"
         if adapter:
             name = re.sub(r"\W", "_", str(adapter))
             if name not in self.base["adapters"]:
@@ -117,6 +123,9 @@ class HFClient(LLMClient):
                     raise FileNotFoundError(f"LoRA adapter {adapter} is not trained yet "
                                             "(see notebooks/training)")
                 from peft import PeftModel
+
+                from nl2xq.progress import log
+                log.info(f"loading LoRA adapter {adapter}")
                 m = self.base["model"]
                 if isinstance(m, PeftModel):
                     m.load_adapter(adapter, adapter_name=name)
@@ -145,7 +154,11 @@ class HFClient(LLMClient):
         import torch
         if seed is not None:
             torch.manual_seed(seed)
+        from nl2xq.progress import Progress
         out: list[list[Generation]] = []
+        label = f"generate [{self.label}" + (f", {n} samples each" if n > 1 else "") + "]"
+        prog = Progress(len(prompts), label) if len(prompts) > self.batch_size else None
+        n_tok, t0 = 0, time.time()
         for i in range(0, len(prompts), self.batch_size):
             chunk = prompts[i:i + self.batch_size]
             texts = [self.tok.apply_chat_template(p, tokenize=False, add_generation_prompt=True) for p in chunk]
@@ -163,7 +176,11 @@ class HFClient(LLMClient):
                     ids = gen[j * n + k]
                     ids = ids[ids != self.tok.pad_token_id]
                     gs.append(Generation(self.tok.decode(ids, skip_special_tokens=True), int(len(ids))))
+                    n_tok += int(len(ids))
                 out.append(gs)
+            if prog:
+                rate = n_tok / max(time.time() - t0, 1e-6)
+                prog.update(len(chunk), f"{rate:.0f} tokens/s")
         return out
 
 

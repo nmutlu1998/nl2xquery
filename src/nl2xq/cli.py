@@ -456,6 +456,8 @@ def main(argv: list[str] | None = None) -> None:
     p.set_defaults(fn=cmd_report)
 
     a = ap.parse_args(argv)
+    from nl2xq.progress import setup_logging
+    setup_logging()
     a.fn(a)
 
 
