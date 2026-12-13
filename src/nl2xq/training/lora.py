@@ -41,6 +41,7 @@ class LoRAConfig:
     seed: int = 0
     bf16: bool = True
     gradient_checkpointing: bool = True
+    load_in_4bit: bool = False       # QLoRA: 4-bit base (bitsandbytes), for GPUs under ~40 GB
     limit: int | None = None         # use only the first N records (after shuffling by seed)
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -73,6 +74,16 @@ class Collator:
             return torch.tensor([f[key] + [val] * (n - len(f[key])) for f in feats])
         return {"input_ids": pad("input_ids", self.pad_id), "attention_mask": pad("attention_mask", 0),
                 "labels": pad("labels", -100)}
+
+
+def quant_kw(load_in_4bit: bool, compute_dtype) -> dict[str, Any]:
+    """``quantization_config=`` for a 4-bit NF4 base (QLoRA), or nothing."""
+    if not load_in_4bit:
+        return {}
+    from transformers import BitsAndBytesConfig
+    return {"quantization_config": BitsAndBytesConfig(
+        load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
+        bnb_4bit_compute_dtype=compute_dtype)}
 
 
 def dtype_kw(dtype) -> dict[str, Any]:
@@ -122,9 +133,14 @@ def load_model(cfg: LoRAConfig):
     from peft import PeftModel, get_peft_model
     from transformers import AutoModelForCausalLM, set_seed
     set_seed(cfg.seed)
+    dt = torch.bfloat16 if cfg.bf16 else torch.float32
     model = AutoModelForCausalLM.from_pretrained(
-        cfg.base_model, device_map="auto", **dtype_kw(torch.bfloat16 if cfg.bf16 else torch.float32))
-    if cfg.gradient_checkpointing:
+        cfg.base_model, device_map="auto", **dtype_kw(dt), **quant_kw(cfg.load_in_4bit, dt))
+    if cfg.load_in_4bit:
+        from peft import prepare_model_for_kbit_training
+        model = prepare_model_for_kbit_training(
+            model, use_gradient_checkpointing=cfg.gradient_checkpointing)
+    elif cfg.gradient_checkpointing:
         model.gradient_checkpointing_enable()
         model.enable_input_require_grads()
     if cfg.init_adapter:

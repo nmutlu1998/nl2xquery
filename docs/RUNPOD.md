@@ -19,10 +19,25 @@ in download links may have moved on (use the current 7.x/8.x release if one 404s
 | | |
 |---|---|
 | Template | RunPod PyTorch (CUDA 12.x, Ubuntu 22.04, JupyterLab on port 8888) |
-| GPU | 48 GB (A40, L40S, RTX 6000 Ada) is comfortable for 7B LoRA in bf16 at `batch_size 4`, `max_len 2048`; 80 GB (A100/H100) is faster. 24 GB (RTX 4090/3090, A10) works with `OVERRIDES = {"batch_size": 1, "grad_accum": 16}` in the notebooks and `"batch_size": 2` in the configs' clients. Avoid T4/V100: no bf16. |
+| GPU | 48 GB (A40, L40S, RTX 6000 Ada) is comfortable for 7B LoRA in bf16; 80 GB (A100/H100) is faster. 20–24 GB cards work with 4-bit training (QLoRA), see "Small GPUs" below. Avoid T4/V100: no bf16. |
 | Volume | Network volume (or pod volume) mounted at `/workspace`, at least 100 GB: base model ~15 GB, ~70 adapters ~40 MB each, Elasticsearch + MongoDB ~3 GB, the rest is data and runs. |
 | Container disk | 30 GB is enough. |
 | Ports | 8888 (Jupyter) is enough; use the pod's SSH for terminals. |
+
+### Small GPUs (20–24 GB)
+
+The 7B base takes ~15 GB in bf16. That leaves room for inference but not for
+training, so train with a 4-bit base (QLoRA, needs `bitsandbytes`, part of `[train]`).
+Set it once in the `training.lora` block of each config so every notebook picks it up:
+
+```json
+"lora": { ..., "batch_size": 1, "grad_accum": 16, "load_in_4bit": true }
+```
+
+(`batch_size 1 × grad_accum 16` is the same effective batch as `4 × 4`.) For
+evaluation keep the bf16 base and lower the clients' `"batch_size"` from 8 to 2; if
+`nl2xq run` still runs out of memory, add `"load_in_4bit": true` to the clients too.
+Use the same training setting for every adapter, and state it in the thesis.
 
 ## 2. One-time setup (on the pod)
 

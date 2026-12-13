@@ -11,7 +11,7 @@ dependencies = ["numpy>=1.24", "sqlglot>=25"]
 
 [project.optional-dependencies]
 exec = ["pymongo>=4", "mongomock>=4", "neo4j>=5", "elasticsearch>=8,<9", "rdflib>=7"]
-train = ["torch", "transformers>=4.44", "peft>=0.12", "accelerate", "datasets"]
+train = ["torch", "transformers>=4.44", "peft>=0.12", "accelerate", "datasets", "bitsandbytes>=0.43"]
 infer = ["openai>=1.30"]   # DeepSeek API (CoT teacher); Qwen runs in-process via transformers
 stats = ["scipy>=1.10", "matplotlib"]
 dev = ["pytest", "mongomock>=4", "scipy"]

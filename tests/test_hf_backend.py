@@ -4,6 +4,8 @@ import contextlib
 import sys
 import types
 
+import pytest
+
 from nl2xq.experiments.runner import Context
 
 
@@ -77,3 +79,17 @@ def test_backend_override_maps_served_clients(tmp_path):
     assert ctx._local(base) == {"backend": "hf", "model": "Qwen/Qwen2.5-Coder-7B-Instruct", "batch_size": 16}
     deepseek = {"backend": "openai", "model": "deepseek-chat", "base_url": "https://api.deepseek.com"}
     assert ctx._local(deepseek) == deepseek                    # external API untouched
+
+
+def test_quant_kw():
+    from nl2xq.training.lora import LoRAConfig, quant_kw
+    assert quant_kw(False, None) == {}
+    assert LoRAConfig(base_model="m", train_file="t", output_dir="o").load_in_4bit is False
+    transformers = pytest.importorskip("transformers")
+    torch = pytest.importorskip("torch")
+    try:
+        kw = quant_kw(True, torch.bfloat16)
+    except ImportError:   # bitsandbytes missing on a CPU-only machine
+        pytest.skip("bitsandbytes not installed")
+    q = kw["quantization_config"]
+    assert isinstance(q, transformers.BitsAndBytesConfig) and q.load_in_4bit

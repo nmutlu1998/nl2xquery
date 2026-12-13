@@ -20,6 +20,9 @@ Set `K` / `SEED` in the first code cell, run all cells, then change them and
 Notebooks 01 and 02 are shared by all three languages: train them once.
 
 Tips:
+* GPU under ~40 GB (e.g. 20 or 24 GB): train with a 4-bit base (QLoRA),
+  `OVERRIDES = {"load_in_4bit": True, "batch_size": 1, "grad_accum": 16}`, or put the same
+  keys in the config's `training.lora` block so every notebook uses them (docs/RUNPOD.md).
 * Out of GPU memory: `OVERRIDES = {"batch_size": 1, "grad_accum": 16}` (same effective batch),
   or a lower `max_len` if step 5 shows few long records.
 * `REBUILD_DATA = False` reuses the training file of a previous run of the same adapter.
