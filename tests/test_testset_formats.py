@@ -274,3 +274,21 @@ def test_cypher_relationship_variable_in_projection_is_unsupported():
     exs = [Example("a", "q", q, "cypher", "movies"),
            Example("b", "q", "MATCH (m:Movie) RETURN m.title", "cypher", "movies")]
     assert attach_gold_plans(exs, {"movies": sch})["with_plan"] == 0.5
+
+
+def test_rows_without_schema_are_flagged_and_cleaned(tmp_path):
+    import csv as _csv
+    from nl2xq.data.audit_cypher import audit, clean
+    d = tmp_path / "cy"
+    d.mkdir()
+    with open(d / "filtering.csv", "w", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(["question", "cypher", "schema", "database_reference_alias"])
+        w.writerow(["q1", "MATCH (m:Movie) RETURN m.title", "Node properties:\nMovie {title: STRING}", "movies"])
+        w.writerow(["q2", "MATCH (m:Movie) RETURN count(m)", "", "movies"])          # schema from q1's row
+        w.writerow(["q3", "MATCH (x:Thing) RETURN x.name", "", ""])                 # nothing at all
+    exs, schemas = load_text2cypher(d)
+    assert [e.db_id for e in exs] == ["movies", "movies", ""]
+    assert [("no_schema" in e.meta["schema_issues"]) for e in exs] == [False, False, True]
+    kept = clean(exs, audit(exs, schemas))
+    assert [e.question for e in kept] == ["q1", "q2"]

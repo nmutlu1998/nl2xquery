@@ -29,7 +29,11 @@ def cmd_load(a):
             print(f"paired with MQL by question: {sum(1 for e in exs if e.meta.get('mql_id'))}/{len(exs)}")
     else:
         exs, schemas = load_text2cypher(a.input, a.alias_source, a.id_prefix or "t2c-")
-        st = getattr(load_text2cypher, "alias_stats", {})
+        st = dict(getattr(load_text2cypher, "alias_stats", {}))
+        if st.get("no_schema"):
+            print(f"{st['no_schema']}/{len(exs)} rows have no schema text (flagged no_schema; "
+                  "audit-cypher removes them)")
+        st.pop("no_schema", None)
         if st:
             n_db = sum(1 for e in exs if e.db_id and not e.db_id.startswith("schema-"))
             print(f"database alias: {n_db}/{len(exs)} rows; how matched: {st}")

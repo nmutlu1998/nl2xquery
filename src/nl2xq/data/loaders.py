@@ -181,6 +181,8 @@ def schema_issues(schema_text: str, data_source: str | None = None) -> list[str]
       the schema lists only the one or two labels/properties used by the query
       ("Graph schema: Relevant node labels and their properties ..."), not the
       database, and the rows have no database to run on.
+    * ``no_schema`` (added by :func:`load_text2cypher`) -- empty schema text and
+      no other row of the same database has one.
     """
     out = []
     if _FEWSHOT.search(schema_text or ""):
@@ -254,8 +256,11 @@ def load_text2cypher(path: str | Path, alias_source: str | Path | list | None = 
         q, cy = _first(row, Q_KEYS), _first(row, QUERY_KEYS["cypher"])
         if q is None or cy is None:
             continue
-        stext = row.get("schema") or ""
+        stext = row.get("schema")
+        stext = "" if stext is None or str(stext).strip().lower() in ("", "nan", "none") else str(stext)
         db = _first(row, ["database_reference_alias", "db_id", "database"])
+        if db is not None and str(db).strip().lower() in ("", "nan", "none"):
+            db = None
         if db:
             stats["in_file"] += 1
         elif aliases is not None:
@@ -272,5 +277,13 @@ def load_text2cypher(path: str | Path, alias_source: str | Path | list | None = 
                             "orig_split": row.get("split") or row.get("type"),
                             "category": row.get("category"),
                             "schema_issues": schema_issues(stext, row.get("data_source"))}))
+    # rows whose database has no schema text anywhere in the file: the prompt
+    # would be empty, so they are flagged and removed by audit-cypher
+    for e in exs:
+        if e.db_id not in schemas:
+            e.meta["schema_issues"] = list(e.meta["schema_issues"]) + ["no_schema"]
+    n_missing = sum(1 for e in exs if e.db_id not in schemas)
+    if n_missing:
+        stats["no_schema"] = n_missing
     load_text2cypher.alias_stats = dict(stats)  # type: ignore[attr-defined]
     return exs, schemas

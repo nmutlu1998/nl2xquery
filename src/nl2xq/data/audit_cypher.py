@@ -30,8 +30,8 @@ from nl2xq.langs.cypher import (CLAUSE_START, Match, NodePat, Path, Projection, 
 
 HARD = {"parse_error", "write_clause", "unknown_label", "unknown_rel_type", "wrong_direction",
         "unknown_property", "exec_error", "conflicting_duplicate",
-        "schema_fewshot", "functional_partial_schema"}
-SCHEMA_FLAGS = ("schema_fewshot", "functional_partial_schema")
+        "schema_fewshot", "functional_partial_schema", "no_schema"}
+SCHEMA_FLAGS = ("schema_fewshot", "functional_partial_schema", "no_schema")
 SOFT = {"literal_not_in_question", "limit_mismatch", "empty_result", "exact_duplicate"}
 WRITE = {"CREATE", "MERGE", "SET", "DELETE", "DETACH", "REMOVE", "FOREACH", "LOAD"}
 

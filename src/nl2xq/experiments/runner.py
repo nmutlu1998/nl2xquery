@@ -140,7 +140,7 @@ class Context:
             if not miss:
                 continue
             share = len(miss) / len(exs)
-            dbs = sorted({e.db_id for e in miss})
+            dbs = sorted({e.db_id or "(empty database name)" for e in miss})
             msg = (f"{len(miss)}/{len(exs)} {split} examples have no schema in {path} "
                    f"(databases: {', '.join(dbs[:5])}{' ...' if len(dbs) > 5 else ''}). "
                    "The schema file must cover the databases of both train and test files "
