@@ -127,7 +127,28 @@ class Context:
         self._executor: Executor | None = None
         self._clients: dict[str, LLMClient] = {}
         self._libs: dict[str, TemplateLibrary] = {}
+        self._check_schemas(d.get("schemas"), cfg.get("max_missing_schema", 0.05))
         attach_gold_plans(self.train, self.schemas)
+
+    def _check_schemas(self, path: str | None, max_missing: float) -> None:
+        """Prompts of examples whose database has no schema read "(schema not
+        available)"; training or evaluating on many of those is wasted GPU time."""
+        if not path:
+            return
+        for split, exs in (("train", self.train), ("test", self.test)):
+            miss = [e for e in exs if e.db_id not in self.schemas]
+            if not miss:
+                continue
+            share = len(miss) / len(exs)
+            dbs = sorted({e.db_id for e in miss})
+            msg = (f"{len(miss)}/{len(exs)} {split} examples have no schema in {path} "
+                   f"(databases: {', '.join(dbs[:5])}{' ...' if len(dbs) > 5 else ''}). "
+                   "The schema file must cover the databases of both train and test files "
+                   "(for Cypher: merge the --schemas-out files of both loads).")
+            if share > max_missing:
+                raise ValueError(msg + f" Over max_missing_schema={max_missing}; fix the data or raise "
+                                       "that config value.")
+            log.warning(msg)
 
     def _local(self, spec: dict[str, Any]) -> dict[str, Any]:
         """``"backend_override": "hf"`` in the config runs every OpenAI-compatible

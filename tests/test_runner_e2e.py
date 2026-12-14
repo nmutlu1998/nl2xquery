@@ -166,3 +166,15 @@ def test_interrupted_run_resumes(tmp_path, monkeypatch):
     assert json.loads((rd / "usage.json").read_text())["calls"] == 3   # 2 saved + 1 new, not cumulative
     u1 = json.loads((tmp_path / "runs/toy/zero_shot/k0/s1/usage.json").read_text())
     assert u1["calls"] == 3                          # seed 1 counts only its own calls
+
+
+def test_missing_schemas_fail_loudly(tmp_path):
+    import pytest
+    from nl2xq.experiments.runner import Context
+    cfg = setup(tmp_path)
+    d = json.loads(cfg.read_text())
+    (tmp_path / "other_schemas.json").write_text(json.dumps({}))
+    d["data"]["schemas"] = "other_schemas.json"
+    with pytest.raises(ValueError, match="have no schema"):
+        Context(d, tmp_path)
+    Context(json.loads(cfg.read_text()), tmp_path)        # complete schema file: fine
