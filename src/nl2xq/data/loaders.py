@@ -66,6 +66,9 @@ def read_rows(path: str | Path) -> list[dict[str, Any]]:
     path = Path(path)
     if path.is_dir():
         return read_category_dir(path)
+    if not path.exists():
+        raise FileNotFoundError(f"{path} does not exist (expected a file, or a folder with one "
+                                "CSV per category)")
     suf = path.suffix.lower()
     if suf == ".jsonl":
         with open(path, encoding="utf-8") as f:
@@ -86,7 +89,8 @@ def read_rows(path: str | Path) -> list[dict[str, Any]]:
     if suf == ".parquet":
         import pandas as pd  # optional
         return pd.read_parquet(path).to_dict("records")
-    raise ValueError(f"unsupported file type {suf}")
+    raise ValueError(f"{path}: unsupported file type {suf or '(none)'}; use .csv, .jsonl, .json, "
+                     ".parquet or a folder of category CSVs")
 
 
 def _first(row: dict, keys: Iterable[str], default: Any = None) -> Any:
