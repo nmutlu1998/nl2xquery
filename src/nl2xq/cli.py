@@ -29,6 +29,9 @@ def cmd_load(a):
             print(f"paired with MQL by question: {sum(1 for e in exs if e.meta.get('mql_id'))}/{len(exs)}")
     else:
         exs, schemas = load_text2cypher(a.input, a.alias_source, a.id_prefix or "t2c-")
+        ss = getattr(load_text2cypher, "schema_stats", {})
+        if ss:
+            print(f"schema text taken from --alias-source for rows without one: {ss}")
         st = dict(getattr(load_text2cypher, "alias_stats", {}))
         if st.get("no_schema"):
             print(f"{st['no_schema']}/{len(exs)} rows have no schema text (flagged no_schema; "

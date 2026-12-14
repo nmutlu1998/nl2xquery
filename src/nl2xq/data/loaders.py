@@ -197,15 +197,24 @@ def _ws(x: Any) -> str:
     return " ".join(str(x).split())
 
 
+def _blank(v: Any) -> bool:
+    return v is None or str(v).strip().lower() in ("", "nan", "none")
+
+
 class _AliasIndex:
-    """Database aliases from original Text2Cypher release file(s), looked up by
-    (question, cypher), then by question alone, then by schema text (each demo
-    database has one schema). A key is used only if it points to one alias."""
+    """Schema text and database alias from the original Text2Cypher release
+    file(s), for files that lack them (e.g. category CSVs with only question,
+    cypher, instance_id). Rows are matched by ``instance_id``, then by
+    (question, cypher); aliases also by question alone, then by schema text
+    (each demo database has one schema). A key is used only if it points to one
+    alias."""
 
     def __init__(self, paths: str | Path | list) -> None:
         if isinstance(paths, (str, Path)):
             paths = [p for p in str(paths).split(",") if p.strip()]
+        self.iid: dict[str, tuple[str | None, str]] = {}          # instance_id -> (alias, schema)
         self.pair: dict[tuple[str, str], set] = {}
+        self.pair_schema: dict[tuple[str, str], str] = {}
         self.question: dict[str, set] = {}
         self.schema: dict[str, set] = {}
         for path in paths:
@@ -214,14 +223,31 @@ class _AliasIndex:
                 if not q or not cy:
                     continue
                 alias = row.get("database_reference_alias")
-                alias = str(alias) if alias and str(alias).lower() not in ("nan", "none") else None
-                self.pair.setdefault((_ws(q), _ws(cy)), set()).add(alias)
+                alias = None if _blank(alias) else str(alias)
+                stext = "" if _blank(row.get("schema")) else str(row["schema"])
+                if not _blank(row.get("instance_id")):
+                    self.iid[str(row["instance_id"])] = (alias, stext)
+                key = (_ws(q), _ws(cy))
+                self.pair.setdefault(key, set()).add(alias)
+                if stext:
+                    self.pair_schema.setdefault(key, stext)
                 if alias:
                     self.question.setdefault(_ws(q), set()).add(alias)
-                    if row.get("schema"):
-                        self.schema.setdefault(_ws(row["schema"]), set()).add(alias)
+                    if stext:
+                        self.schema.setdefault(_ws(stext), set()).add(alias)
 
-    def lookup(self, q: Any, cy: Any, schema: Any) -> tuple[str | None, str]:
+    def schema_for(self, iid: Any, q: Any, cy: Any) -> tuple[str, str]:
+        """(schema text, how) for a row that has none."""
+        if not _blank(iid) and str(iid) in self.iid and self.iid[str(iid)][1]:
+            return self.iid[str(iid)][1], "instance_id"
+        st = self.pair_schema.get((_ws(q), _ws(cy)), "")
+        return st, ("exact" if st else "not_found")
+
+    def lookup(self, q: Any, cy: Any, schema: Any, iid: Any = None) -> tuple[str | None, str]:
+        if not _blank(iid) and str(iid) in self.iid:
+            alias = self.iid[str(iid)][0]
+            if alias:
+                return alias, "instance_id"
         hit = self.pair.get((_ws(q), _ws(cy)))
         named = {a for a in hit or () if a}
         if len(named) == 1:
@@ -231,7 +257,7 @@ class _AliasIndex:
             cands = table.get(key) or set()
             if key and len(cands) == 1:
                 return next(iter(cands)), how
-        if hit is not None:
+        if hit is not None or (not _blank(iid) and str(iid) in self.iid):
             return None, "found_without_alias"
         return None, "not_found"
 
@@ -240,9 +266,10 @@ def load_text2cypher(path: str | Path, alias_source: str | Path | list | None = 
                      prefix: str = "t2c-") -> tuple[list[Example], dict[str, Schema]]:
     """Neo4j Text2Cypher (2024/2025). Returns examples and per-database schemas
     parsed from the ``schema`` column. If the file has no
-    ``database_reference_alias`` column, ``alias_source`` (the original
-    Text2Cypher release, e.g. its test parquet) is used to recover it by
-    matching (question, cypher), then the question alone, then the schema text;
+    ``database_reference_alias`` (or ``schema``) column, ``alias_source`` (the
+    original Text2Cypher release, e.g. its parquet files) is used to recover
+    them by ``instance_id``, then (question, cypher); the alias also by the
+    question alone, then the schema text;
     several files may be given (list or comma-separated). It is what the Neo4j
     demo server needs for execution. Remaining rows get a synthetic db id from
     the schema text hash. How each row was matched is counted in
@@ -250,21 +277,25 @@ def load_text2cypher(path: str | Path, alias_source: str | Path | list | None = 
     rows = read_rows(path)
     aliases = _AliasIndex(alias_source) if alias_source else None
     stats: Counter = Counter()
+    schema_stats: Counter = Counter()
     exs: list[Example] = []
     schemas: dict[str, Schema] = {}
     for i, row in enumerate(rows):
         q, cy = _first(row, Q_KEYS), _first(row, QUERY_KEYS["cypher"])
         if q is None or cy is None:
             continue
-        stext = row.get("schema")
-        stext = "" if stext is None or str(stext).strip().lower() in ("", "nan", "none") else str(stext)
+        stext = "" if _blank(row.get("schema")) else str(row["schema"])
+        iid = row.get("instance_id")
+        if not stext and aliases is not None:
+            stext, how = aliases.schema_for(iid, q, cy)
+            schema_stats[how] += 1
         db = _first(row, ["database_reference_alias", "db_id", "database"])
-        if db is not None and str(db).strip().lower() in ("", "nan", "none"):
+        if _blank(db):
             db = None
         if db:
             stats["in_file"] += 1
         elif aliases is not None:
-            db, how = aliases.lookup(q, cy, stext)
+            db, how = aliases.lookup(q, cy, stext, iid)
             stats[how] += 1
         if not db:
             db = "schema-" + hashlib.md5(stext.encode()).hexdigest()[:10] if stext else ""
@@ -286,4 +317,5 @@ def load_text2cypher(path: str | Path, alias_source: str | Path | list | None = 
     if n_missing:
         stats["no_schema"] = n_missing
     load_text2cypher.alias_stats = dict(stats)  # type: ignore[attr-defined]
+    load_text2cypher.schema_stats = dict(schema_stats)  # type: ignore[attr-defined]
     return exs, schemas

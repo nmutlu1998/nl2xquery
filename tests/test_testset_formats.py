@@ -292,3 +292,29 @@ def test_rows_without_schema_are_flagged_and_cleaned(tmp_path):
     assert [("no_schema" in e.meta["schema_issues"]) for e in exs] == [False, False, True]
     kept = clean(exs, audit(exs, schemas))
     assert [e.question for e in kept] == ["q1", "q2"]
+
+
+def test_category_csv_without_schema_gets_it_by_instance_id(tmp_path):
+    import csv as _csv
+    rel = tmp_path / "release.csv"
+    with open(rel, "w", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(["question", "cypher", "schema", "data_source", "instance_id", "database_reference_alias"])
+        w.writerow(["q1", "MATCH (m:Movie) RETURN m.title", "Node properties:\nMovie {title: STRING}",
+                    "src", "instance_id_1", "neo4jlabs_demo_db_movies"])
+        w.writerow(["q2", "MATCH (t:Thing) RETURN t", "Node properties:\nThing {name: STRING}",
+                    "synthetic", "instance_id_2", ""])
+    d = tmp_path / "cy"
+    d.mkdir()
+    with open(d / "projection.csv", "w", newline="") as f:
+        w = _csv.writer(f)
+        w.writerow(["question", "cypher", "data_source", "instance_id", "source"])
+        w.writerow(["q1 reworded", "MATCH (m:Movie) RETURN m.title", "src", "instance_id_1", "x"])   # by id
+        w.writerow(["q2", "MATCH (t:Thing) RETURN t", "synthetic", "", "x"])                       # by pair
+        w.writerow(["q3", "MATCH (z) RETURN z", "synthetic", "instance_id_9", "x"])                # unknown
+    exs, schemas = load_text2cypher(d, rel)
+    assert exs[0].db_id == "neo4jlabs_demo_db_movies" and "Movie" in schemas[exs[0].db_id].entities
+    assert exs[1].db_id.startswith("schema-") and "Thing" in schemas[exs[1].db_id].entities
+    assert exs[2].db_id == "" and "no_schema" in exs[2].meta["schema_issues"]
+    assert load_text2cypher.schema_stats == {"instance_id": 1, "exact": 1, "not_found": 1}
+    assert [e.meta["category"] for e in exs] == ["projection"] * 3
