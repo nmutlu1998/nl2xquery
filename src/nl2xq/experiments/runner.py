@@ -262,12 +262,44 @@ def _needs_k(spec: dict[str, Any]) -> bool:
 
 
 # ===================================================================== run
-def run(config: str | Path, only: list[str] | None = None, overwrite: bool = False) -> Path:
+def balanced_subset(examples: list[Example], n: int) -> list[Example]:
+    """``n`` test examples spread evenly over categories (round robin in file
+    order), so a quick run sees every category."""
+    by_cat: dict[str, list[Example]] = {}
+    for e in examples:
+        by_cat.setdefault(str(e.meta.get("category") or ""), []).append(e)
+    queues = [list(v) for _, v in sorted(by_cat.items())]
+    out: list[Example] = []
+    while len(out) < n and any(queues):
+        for q in queues:
+            if q and len(out) < n:
+                out.append(q.pop(0))
+    keep = {e.id for e in out}
+    return [e for e in examples if e.id in keep]
+
+
+def _k_arg(v: Any) -> Any:
+    return int(v) if str(v).isdigit() else str(v)
+
+
+def run(config: str | Path, only: list[str] | None = None, overwrite: bool = False,
+        ks: list[Any] | None = None, seeds: list[int] | None = None, limit: int | None = None) -> Path:
+    """Run the config's methods. ``ks`` / ``seeds`` restrict which k and seed
+    values run (methods without k always run at k=0); ``limit`` evaluates a
+    category-balanced subset of the test set and writes to ``<name>_limit<N>``
+    so quick results never mix with full ones."""
     cfg_path = Path(config)
     cfg = json.loads(cfg_path.read_text())
     base = Path(cfg.get("base_dir", "."))
     ctx = Context(cfg, base)
-    out_root = base / cfg.get("out_dir", "runs") / cfg["name"]
+    out_name = cfg["name"]
+    if limit:
+        ctx.test = balanced_subset(ctx.test, limit)
+        out_name += f"_limit{limit}"
+        log.info(f"quick run: {len(ctx.test)} test questions, results in runs/{out_name}")
+    out_root = base / cfg.get("out_dir", "runs") / out_name
+    want_k = {str(_k_arg(k)) for k in ks} if ks else None
+    want_seed = set(seeds) if seeds else None
     gold = GoldCache(ctx.executor)
     for spec in cfg["methods"]:
         name = spec["name"]
@@ -278,7 +310,11 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
         if inner_t in LORA_TYPES or inner_t == "fewshot_qsim" or (
                 inner_t == "two_stage" and (spec.get("base", spec))["customizer"]["type"] == "lora"):
             ks = [k for k in ks if k != 0]
+        if want_k is not None and _needs_k(spec):
+            ks = [k for k in ks if str(k) in want_k]
         seeds = spec.get("seeds", cfg.get("seeds", [0]))
+        if want_seed is not None:
+            seeds = [x for x in seeds if x in want_seed]
         for k in ks:
             for seed in seeds:
                 d = out_root / name / f"k{k}" / f"s{seed}"

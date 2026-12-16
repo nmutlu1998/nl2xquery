@@ -178,3 +178,22 @@ def test_missing_schemas_fail_loudly(tmp_path):
     with pytest.raises(ValueError, match="have no schema"):
         Context(d, tmp_path)
     Context(json.loads(cfg.read_text()), tmp_path)        # complete schema file: fine
+
+
+def test_run_selected_k_seed_and_limit(tmp_path):
+    from nl2xq.experiments.runner import balanced_subset
+    cfg = setup(tmp_path)
+    run(cfg, only=["zero_shot", "fewshot"], ks=["2"], seeds=[1])
+    root = tmp_path / "runs" / "toy"
+    runs = sorted(str(p.parent.relative_to(root)) for p in root.rglob("metrics.json"))
+    assert runs == ["fewshot/k2/s1", "zero_shot/k0/s1"]     # zero_shot has no k: runs at k=0
+
+    run(cfg, only=["zero_shot"], seeds=[0], limit=2)
+    quick = tmp_path / "runs" / "toy_limit2" / "zero_shot" / "k0" / "s0"
+    assert json.loads((quick / "metrics.json").read_text())["n"] == 2
+    assert not (root / "zero_shot" / "k0" / "s0").exists()  # full results untouched
+
+    exs = [Example(f"e{i}", "q", "db.m.find({})", "mql", "d", {"category": c})
+           for i, c in enumerate(["a", "a", "a", "b", "b", "c"])]
+    sub = balanced_subset(exs, 4)
+    assert sorted(e.meta["category"] for e in sub) == ["a", "a", "b", "c"]

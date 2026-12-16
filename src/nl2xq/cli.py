@@ -286,7 +286,7 @@ def cmd_prepare(a):
 
 def cmd_run(a):
     from nl2xq.experiments.runner import run
-    print(run(a.config, a.only, a.overwrite))
+    print(run(a.config, a.only, a.overwrite, ks=a.ks, seeds=a.seeds, limit=a.limit))
 
 
 def cmd_report(a):
@@ -453,6 +453,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--config", required=True)
     p.add_argument("--only", nargs="*")
     p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--ks", nargs="*", help="only these k values, e.g. --ks 50 (methods without k "
+                                           "still run once)")
+    p.add_argument("--seeds", nargs="*", type=int, help="only these seeds, e.g. --seeds 0")
+    p.add_argument("--limit", type=int, help="quick run on N test questions balanced over "
+                                             "categories; results go to runs/<name>_limit<N>")
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser("report", help="aggregate runs into tables")
