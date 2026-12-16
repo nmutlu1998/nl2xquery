@@ -150,7 +150,12 @@ nl2xq run --config configs/mql_ablations.json
 
 ```bash
 nl2xq report --runs runs/mql_main --reference two_stage_template --output runs/mql_main/report.md --plot runs/mql_main/curves.png
+nl2xq charts --runs runs/mql_main runs/es_main runs/cypher_main --out outputs/charts --k 50
 ```
+
+`nl2xq charts`: öğrenme eğrileri, karşılaştırılabilir yöntem aileleri, kategori / yapı ısı haritaları,
+referansa göre kazanç haritası, %95 GA'lı anlamlılık grafiği, iki aşamalı hata dağılımı ve diller arası
+karşılaştırma (PNG; `docs/RUNPOD.md` §6).
 
 Rapor: k = 0/50/200/tam öğrenme eğrileri (3 seed ortalama ± std), yapısal kovalar (düz alan, dizi,
 iç içe yol, graf adımı), referans yönteme karşı seed başına McNemar (Holm düzeltmeli) ve eşleştirilmiş

@@ -1,0 +1,63 @@
+import json
+import random
+
+import pytest
+
+pytest.importorskip("matplotlib")
+
+from nl2xq.eval.charts import make_charts, method_colors  # noqa: E402
+
+CATS = ["simple", "aggregation", "join", "nested"]
+BUCKETS = ["flat", "array", "nested"]
+
+
+def _write_runs(root, lang_bias=0.0, seed=0):
+    rnd = random.Random(seed)
+    base = {"zero_shot": 0.2, "fewshot_qsim": 0.35, "sql_pivot": 0.3, "self_consistency": 0.3,
+            "two_stage_template": 0.4, "direct_lora": 0.45, "seq_ft": 0.5, "two_stage_lora": 0.55}
+    for m, b in base.items():
+        ks = ["0"] if m in ("zero_shot", "fewshot_qsim", "sql_pivot", "self_consistency") else ["0", "50", "200", "full"]
+        for k in ks:
+            for s in ([0] if ks == ["0"] else [0, 1, 2]):
+                d = root / m / f"k{k}" / f"s{s}"
+                d.mkdir(parents=True)
+                lift = {"0": 0, "50": .1, "200": .15, "full": .2}[k]
+                ev = []
+                for i in range(60):
+                    p = min(.95, b + lift + lang_bias + rnd.uniform(-.03, .03))
+                    ev.append({"id": f"q{i}", "correct": rnd.random() < p, "category": CATS[i % 4],
+                               "bucket": BUCKETS[i % 3]})
+                acc = sum(e["correct"] for e in ev) / len(ev)
+
+                def grp(key, names):
+                    return {n: {"ex_acc": sum(e["correct"] for e in ev if e[key] == n) /
+                                max(1, sum(e[key] == n for e in ev))} for n in names}
+                (d / "metrics.json").write_text(json.dumps({
+                    "ex_acc": acc, "by_category": grp("category", CATS), "by_bucket": grp("bucket", BUCKETS)}))
+                (d / "eval.jsonl").write_text("\n".join(json.dumps(e) for e in ev))
+                if m.startswith("two_stage"):
+                    n_ok = sum(e["correct"] for e in ev)
+                    rest = len(ev) - n_ok
+                    cats = {"correct": n_ok, "plan_error": rest // 2, "grounding_exec": rest // 4,
+                            "grounding_access": rest - rest // 2 - rest // 4}
+                    (d / "errors.json").write_text(json.dumps({"n": len(ev), "categories": cats,
+                                                               "share_of_errors": {"plan": .5, "grounding": .5}}))
+
+
+def test_charts_single_and_multi(tmp_path):
+    for i, lang in enumerate(["mql_main", "es_main", "cypher_main"]):
+        _write_runs(tmp_path / "runs" / lang, lang_bias=-0.05 * i, seed=i)
+    made = make_charts([str(tmp_path / "runs" / "mql_main")], str(tmp_path / "one"))
+    names = {p.name for p in made}
+    assert {"learning_curves.png", "families.png", "category_k50.png", "structure_k50.png",
+            "gain_vs_two_stage_lora_k50.png", "significance_vs_two_stage_lora.png", "errors.png"} <= names
+    made = make_charts([str(tmp_path / "runs" / n) for n in ["mql_main", "es_main", "cypher_main"]],
+                       str(tmp_path / "all"), k="200", reference="direct_lora")
+    assert (tmp_path / "all" / "languages_k200.png").exists()
+    assert (tmp_path / "all" / "es_main" / "gain_vs_direct_lora_k200.png").exists()
+    assert all(p.stat().st_size > 1000 for p in made)
+
+
+def test_method_colors_stable():
+    assert method_colors(["zero_shot"])["zero_shot"] == method_colors(
+        ["zero_shot", "direct_lora", "two_stage_lora"])["zero_shot"]

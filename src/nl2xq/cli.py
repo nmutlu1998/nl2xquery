@@ -299,6 +299,12 @@ def cmd_report(a):
         plot_curves(a.runs, a.plot)
 
 
+def cmd_charts(a):
+    from nl2xq.eval.charts import make_charts
+    for p in make_charts(a.runs, a.out, a.k, a.reference):
+        print("wrote", p)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="nl2xq")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -466,6 +472,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--output")
     p.add_argument("--plot")
     p.set_defaults(fn=cmd_report)
+
+    p = sub.add_parser("charts", help="evaluation charts (PNG) from runs folders")
+    p.add_argument("--runs", nargs="+", required=True, help="one or more runs/<experiment> folders")
+    p.add_argument("--out", required=True, help="output folder")
+    p.add_argument("--k", help="k for the per-category / per-structure charts (default 50)")
+    p.add_argument("--reference", default="two_stage_lora",
+                   help="method the gain and significance charts compare against")
+    p.set_defaults(fn=cmd_charts)
 
     a = ap.parse_args(argv)
     from nl2xq.progress import setup_logging

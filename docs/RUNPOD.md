@@ -209,6 +209,17 @@ python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
    `nl2xq run` skips finished runs (use `--overwrite` to redo them), so after an
    interruption run the same command again.
 3. `nl2xq report --runs runs/mql_main --output outputs/mql_main.md --plot outputs/mql_main.png`
+4. Charts (PNG) for every language at once, plus a cross-language comparison:
+
+   ```bash
+   nl2xq charts --runs runs/mql_main runs/es_main runs/cypher_main --out outputs/charts --k 50
+   ```
+
+   Per language (`outputs/charts/<experiment>/`): `learning_curves.png`, `families.png`
+   (fine-tuned / prompting / SQL-route methods side by side), `category_k50.png`,
+   `structure_k50.png`, `gain_vs_two_stage_lora_k50.png`, `significance_vs_two_stage_lora.png`,
+   `errors.png`; and `outputs/charts/languages_k50.png`. `--reference direct_lora` compares
+   against another method. Works on partial results too (only finished runs are drawn).
 
 ## 7. Getting results off the pod
 
