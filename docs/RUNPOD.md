@@ -232,7 +232,7 @@ python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
    nl2xq run --config configs/mql_main.json --only two_stage_template two_stage_lora self_consistency --ks 50 --seeds 0 --limit 100
    nl2xq run --config configs/mql_ablations.json --ks 50 --seeds 0 --limit 100
    nl2xq charts --runs runs/mql_main_limit100 runs/es_main_limit100 runs/cypher_main_limit100 --out outputs/charts_smoke --k 50
-   nl2xq charts --runs runs/mql_ablations_limit100 --out outputs/charts_smoke/ablations --k 50 --reference two_stage_template+exec_vote
+   nl2xq charts --runs runs/mql_ablations_limit100 --out outputs/charts_smoke/ablations --k 50 --reference oracle_plan+template
    ```
 
 ## 7. Getting results off the pod
