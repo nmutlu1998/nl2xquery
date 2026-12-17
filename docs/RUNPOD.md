@@ -47,6 +47,11 @@ git clone -b claude/brave-hopper-bw4m4t https://github.com/nmutlu1998/nl2xquery.
 cd nl2xquery
 ```
 
+**Quickest:** `bash scripts/setup_pod.sh` does everything below (venv, install,
+Jupyter kernel, `/workspace/env.sh`) and then checks every import and runs the tests.
+Run it again after a pod restart or whenever imports fail; `FRESH=1 bash
+scripts/setup_pod.sh` rebuilds the venv from scratch.
+
 A virtual environment in `/workspace` that sees the template's PyTorch, so torch is
 not downloaded again and nothing has to be reinstalled after a restart:
 
