@@ -33,7 +33,7 @@ class _FakePeft:
         return self
 
 
-def test_hf_clients_share_one_base_model(monkeypatch):
+def test_hf_clients_share_one_base_model(monkeypatch, tmp_path):
     loads = []
 
     class AutoModelForCausalLM:
@@ -54,6 +54,10 @@ def test_hf_clients_share_one_base_model(monkeypatch):
     from nl2xq.llm import client as cl
     monkeypatch.setattr(cl, "_HF_BASES", {})
     plain = cl.HFClient("qwen")
+    monkeypatch.chdir(tmp_path)
+    for n in ("direct_k50_s0", "cust_k50_s0"):                  # trained adapters on disk
+        (tmp_path / "adapters/mql" / n).mkdir(parents=True)
+        (tmp_path / "adapters/mql" / n / "adapter_config.json").write_text("{}")
     a = cl.HFClient("qwen", adapter="adapters/mql/direct_k50_s0")
     b = cl.HFClient("qwen", adapter="adapters/mql/cust_k50_s0")
     a2 = cl.HFClient("qwen", adapter="adapters/mql/direct_k50_s0")
@@ -93,3 +97,12 @@ def test_quant_kw():
         pytest.skip("bitsandbytes not installed")
     q = kw["quantization_config"]
     assert isinstance(q, transformers.BitsAndBytesConfig) and q.load_in_4bit
+
+
+def test_missing_local_adapter_is_reported(monkeypatch, tmp_path):
+    import nl2xq.llm.client as cl
+    monkeypatch.setitem(cl._HF_BASES, ("qwen", "bfloat16", "auto", False),
+                        {"tok": None, "model": None, "adapters": set()})
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(cl.AdapterMissing):
+        cl.HFClient("qwen", adapter="adapters/mql/cust_k50_s0")

@@ -220,6 +220,20 @@ python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
    `structure_k50.png`, `gain_vs_two_stage_lora_k50.png`, `significance_vs_two_stage_lora.png`,
    `errors.png`; and `outputs/charts/languages_k50.png`. `--reference direct_lora` compares
    against another method. Works on partial results too (only finished runs are drawn).
+   Two-stage runs also get `plan_vs_grounding.png` (plan right? query right given a right
+   plan?) and `plan_components.png` (which plan parts are wrong); every folder gets
+   `ranking_k50.png` (all methods at one k, best first).
+
+   Smoke test of the planner (CoT) part, one k and one seed on a category-balanced subset
+   (writes to `runs/<name>_limit100`, next to the baseline smoke runs). Methods whose
+   adapter is not trained yet are skipped with a warning; train it and rerun the command.
+
+   ```bash
+   nl2xq run --config configs/mql_main.json --only two_stage_template two_stage_lora self_consistency --ks 50 --seeds 0 --limit 100
+   nl2xq run --config configs/mql_ablations.json --ks 50 --seeds 0 --limit 100
+   nl2xq charts --runs runs/mql_main_limit100 runs/es_main_limit100 runs/cypher_main_limit100 --out outputs/charts_smoke --k 50
+   nl2xq charts --runs runs/mql_ablations_limit100 --out outputs/charts_smoke/ablations --k 50 --reference two_stage_template+exec_vote
+   ```
 
 ## 7. Getting results off the pod
 

@@ -23,7 +23,7 @@ from nl2xq.data.schema import Schema, load_schemas
 from nl2xq.eval.error_analysis import analyse
 from nl2xq.eval.metrics import GoldCache, evaluate, records_to_dicts, summarize
 from nl2xq.langs.base import Executor
-from nl2xq.llm.client import LLMClient, make_client
+from nl2xq.llm.client import AdapterMissing, LLMClient, make_client
 from nl2xq.methods.base import Method, Prediction
 from nl2xq.methods.baselines import DirectLoRA, QuestionSimFewShot, SeqFT, SQLPivot, ZeroShot
 from nl2xq.methods.customizer import (LoRACustomizer, RuleCustomizer, TemplateCustomizer,
@@ -301,6 +301,7 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
     want_k = {str(_k_arg(k)) for k in ks} if ks else None
     want_seed = set(seeds) if seeds else None
     gold = GoldCache(ctx.executor)
+    missing: list[str] = []
     for spec in cfg["methods"]:
         name = spec["name"]
         if only and name not in only:
@@ -323,8 +324,13 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
                 d.mkdir(parents=True, exist_ok=True)
                 t_run = time.time()
                 s = _fmt(copy.deepcopy(spec), k=k, seed=seed, lang=ctx.language, exp=cfg["name"])
-                preds, usage = _predict_resumable(f"{name} k={k} seed={seed}", s, ctx, k, seed, d,
-                                                  overwrite, cfg.get("checkpoint_every", 25))
+                try:
+                    preds, usage = _predict_resumable(f"{name} k={k} seed={seed}", s, ctx, k, seed, d,
+                                                      overwrite, cfg.get("checkpoint_every", 25))
+                except AdapterMissing as e:          # train it, then run the same command again
+                    log.warning(f"skipping {name} k={k} seed={seed}: {e}")
+                    missing.append(f"{name} k={k} seed={seed}: {e}")
+                    continue
                 write_jsonl(d / "preds.jsonl", preds)
                 recs = evaluate(ctx.test, preds, ctx.executor, ctx.schemas, gold)
                 write_jsonl(d / "eval.jsonl", records_to_dicts(recs))
@@ -341,6 +347,9 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
                     (d / f).unlink(missing_ok=True)
                 print(f"[{name} k={k} seed={seed}] ex_acc={m['ex_acc']:.3f} (n={m['n_gold_ok']}) "
                       f"in {(time.time() - t_run) / 60:.1f} min", flush=True)
+    if missing:
+        log.warning(f"{len(missing)} run(s) skipped because their adapter is not trained:\n  "
+                    + "\n  ".join(missing))
     return out_root
 
 

@@ -10,7 +10,10 @@ Per experiment folder:
 * ``structure_k<K>.png``    heatmap: method x structure bucket (flat / array / nested / graph)
 * ``gain_vs_<ref>_k<K>.png`` diverging heatmap: each method minus the reference, per category
 * ``significance_vs_<ref>.png`` reference minus each method, 95% bootstrap CI, per k
+* ``ranking_k<K>.png``      every method at one k, best first (smoke tests, ablations)
 * ``errors.png``            two-stage methods: correct / plan error / grounding error shares
+* ``plan_vs_grounding.png`` two-stage: plan accuracy (stage 1) vs query accuracy given a right plan
+* ``plan_components.png``   two-stage: which plan parts (where, group_by, ...) are wrong
 
 With several folders also ``languages_k<K>.png`` (method x language at one k).
 
@@ -19,6 +22,7 @@ are printed on heatmaps and bars, so colour is never the only channel.
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -357,6 +361,130 @@ def chart_errors(runs, out: Path, title: str) -> Path | None:
     plt.close(fig)
     return p
 
+# ----------------------------------------------------------------- plan side
+GROUNDING = ("grounding_syntax", "grounding_exec", "grounding_unfaithful", "grounding_access",
+             "grounding_unverifiable")
+
+
+def _plan_rows(runs) -> list[tuple[str, str, float, float, int]]:
+    """(method, k, plan accuracy, grounding accuracy, n) for runs with errors.json.
+
+    plan accuracy     = predicted plan == gold plan, over questions the plan grammar covers
+    grounding accuracy = query executes correctly, over questions whose plan was right
+    """
+    rows = []
+    for m in _sorted_methods(runs):
+        for k in sorted(runs[m], key=_k_order):
+            errs = [s["errors"] for s in runs[m][k].values() if s.get("errors")]
+            if not errs:
+                continue
+            pa, ga = [], []
+            for e in errs:
+                c = e["categories"]
+                plan_ok = c.get("correct", 0) + sum(c.get(g, 0) for g in GROUNDING)
+                covered = e["n"] - c.get("gold_outside_grammar", 0)
+                pa.append(plan_ok / max(covered, 1))
+                ga.append(c.get("correct", 0) / max(plan_ok, 1))
+            rows.append((m, k, sum(pa) / len(pa), sum(ga) / len(ga), errs[0]["n"]))
+    return rows
+
+
+def chart_plan_vs_grounding(runs, out: Path, title: str) -> Path | None:
+    """Is the plan right (stage 1, transferred from SQL), and when it is, does the
+    customizer write a correct query (stage 2)?"""
+    plt = _plt()
+    import numpy as np
+    rows = _plan_rows(runs)
+    if not rows:
+        return None
+    labels = [f"{_label(m)}, {'full' if k in ('full', 'all') else 'k=' + k}" for m, k, *_ in rows]
+    y = np.arange(len(rows))
+    h = 0.36
+    fig, ax = plt.subplots(figsize=(8.5, 0.55 * len(rows) + 1.9))
+    series = [("plan correct (stage 1: intent)", 2, SLOTS[0], -h / 2),
+              ("query correct when plan correct (stage 2: grounding)", 3, SLOTS[1], h / 2)]
+    for lab, idx, c, off in series:
+        vals = [r[idx] for r in rows]
+        ax.barh(y + off, vals, h * 0.92, color=c, label=lab)
+        for yi, v in zip(y, vals):
+            ax.text(v + 0.01, yi + off, f"{100 * v:.0f}%", va="center", fontsize=7.5, color=INK2)
+    ax.set_yticks(y, labels)
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1.08)
+    _pct(ax, "x")
+    _grid(ax, "x")
+    ax.tick_params(axis="y", length=0)
+    ax.set_title(f"{title}: plan accuracy vs. grounding accuracy (mean over seeds)", loc="left")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2)
+    p = out / "plan_vs_grounding.png"
+    fig.savefig(p)
+    plt.close(fig)
+    return p
+
+
+def chart_plan_components(runs, out: Path, title: str) -> Path | None:
+    """Which parts of the plan the planner gets wrong (share of wrong plans that
+    differ from the gold plan in that component; one plan can miss several)."""
+    from matplotlib.colors import LinearSegmentedColormap
+    plt = _plt()
+    vals: dict[tuple[str, str], float] = {}
+    rows = []
+    for m in _sorted_methods(runs):
+        comp: dict[str, float] = defaultdict(float)
+        n_wrong = 0
+        for ks in runs[m].values():
+            for sd in ks.values():
+                e = sd.get("errors")
+                if not e:
+                    continue
+                c = e["categories"]
+                n_wrong += c.get("plan_error", 0) + c.get("lucky_plan_wrong", 0)
+                for key, v in e.get("plan_error_components", {}).items():
+                    comp[key] += v
+        if n_wrong:
+            rows.append(m)
+            for key, v in comp.items():
+                vals[(m, key)] = v / n_wrong
+    if not rows:
+        return None
+    cols = sorted({c for _, c in vals}, key=lambda c: -sum(v for (r, cc), v in vals.items() if cc == c))
+    cmap = LinearSegmentedColormap.from_list("seq", SEQ)
+    fig, ax = plt.subplots(figsize=(1.0 * len(cols) + 2.8, 0.45 * len(rows) + 1.8))
+    _heatmap(ax, rows, cols, vals, cmap, 0, 1, lambda v: f"{100 * v:.0f}")
+    ax.set_title(f"{title}: which plan parts are wrong (% of wrong plans, all k and seeds)", loc="left")
+    p = out / "plan_components.png"
+    fig.savefig(p)
+    plt.close(fig)
+    return p
+
+
+def chart_ranking(runs, out: Path, title: str, k: str) -> Path | None:
+    """Every method at one k, best first: the quickest read of a smoke test or an
+    ablation config (methods without k are shown at k=0)."""
+    plt = _plt()
+    curves = learning_curves(runs)
+    items = [(m, _at_k(v, k)) for m, v in curves.items()]
+    items = sorted([(m, v) for m, v in items if v], key=lambda mv: -mv[1]["mean"])
+    if not items:
+        return None
+    colors = method_colors(_sorted_methods(curves))
+    fig, ax = plt.subplots(figsize=(7.5, 0.4 * len(items) + 1.4))
+    for i, (m, v) in enumerate(items):
+        ax.barh(i, v["mean"], 0.62, color=colors.get(m, OTHER),
+                xerr=v["std"] if v["std"] > 0 else None, error_kw=dict(ecolor=INK2, lw=0.8, capsize=2))
+        ax.text(v["mean"] + v["std"] + 0.01, i, f"{100 * v['mean']:.1f}%", va="center", fontsize=7.5, color=INK2)
+    ax.set_yticks(range(len(items)), [_label(m) for m, _ in items])
+    ax.invert_yaxis()
+    ax.set_xlim(0, 1.08)
+    _pct(ax, "x")
+    _grid(ax, "x")
+    ax.tick_params(axis="y", length=0)
+    ax.set_title(f"{title}: execution accuracy at k={k}, best first", loc="left")
+    p = out / f"ranking_k{k}.png"
+    fig.savefig(p)
+    plt.close(fig)
+    return p
+
 
 def chart_languages(all_runs: dict[str, Any], out: Path, k: str) -> Path | None:
     plt = _plt()
@@ -400,12 +528,15 @@ def make_charts(run_dirs: list[str], out_dir: str, k: str | None = None,
         if not runs:
             continue
         name = Path(rd).name
-        all_runs[name.replace("_main", "")] = runs
+        all_runs[re.sub(r"_(main|limit\d+)", "", name)] = runs
         d = out / name if len(run_dirs) > 1 else out
         d.mkdir(parents=True, exist_ok=True)
         kk = k or default_k(runs)
-        title = name.replace("_main", "").upper()
-        made.append(chart_learning_curves(runs, d, title))
+        title = name.replace("_main", "").replace("_limit", " smoke, n=").upper()
+        if kk:
+            made.append(chart_ranking(runs, d, title, kk))
+        if len(runs) <= len(SLOTS):             # beyond 8 lines a curve chart is unreadable
+            made.append(chart_learning_curves(runs, d, title))
         made.append(chart_families(runs, d, title))
         if kk:
             made.append(chart_breakdown(runs, d, title, kk, "by_category", "category", "dataset category"))
@@ -416,6 +547,8 @@ def make_charts(run_dirs: list[str], out_dir: str, k: str | None = None,
                 made.append(chart_gain(runs, d, title, kk, ref))
             made.append(chart_significance(runs, d, title, ref))
         made.append(chart_errors(runs, d, title))
+        made.append(chart_plan_vs_grounding(runs, d, title))
+        made.append(chart_plan_components(runs, d, title))
     if len(all_runs) > 1:
         out.mkdir(parents=True, exist_ok=True)
         kk = k or default_k(next(iter(all_runs.values())))

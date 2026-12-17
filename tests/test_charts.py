@@ -41,7 +41,10 @@ def _write_runs(root, lang_bias=0.0, seed=0):
                     cats = {"correct": n_ok, "plan_error": rest // 2, "grounding_exec": rest // 4,
                             "grounding_access": rest - rest // 2 - rest // 4}
                     (d / "errors.json").write_text(json.dumps({"n": len(ev), "categories": cats,
-                                                               "share_of_errors": {"plan": .5, "grounding": .5}}))
+                                                               "share_of_errors": {"plan": .5, "grounding": .5},
+                                                               "plan_error_components": {"where": rest // 3,
+                                                                                         "group_by": rest // 5,
+                                                                                         "sort": 1}}))
 
 
 def test_charts_single_and_multi(tmp_path):
@@ -50,12 +53,24 @@ def test_charts_single_and_multi(tmp_path):
     made = make_charts([str(tmp_path / "runs" / "mql_main")], str(tmp_path / "one"))
     names = {p.name for p in made}
     assert {"learning_curves.png", "families.png", "category_k50.png", "structure_k50.png",
-            "gain_vs_two_stage_lora_k50.png", "significance_vs_two_stage_lora.png", "errors.png"} <= names
+            "gain_vs_two_stage_lora_k50.png", "significance_vs_two_stage_lora.png", "errors.png",
+            "ranking_k50.png", "plan_vs_grounding.png", "plan_components.png"} <= names
     made = make_charts([str(tmp_path / "runs" / n) for n in ["mql_main", "es_main", "cypher_main"]],
                        str(tmp_path / "all"), k="200", reference="direct_lora")
     assert (tmp_path / "all" / "languages_k200.png").exists()
     assert (tmp_path / "all" / "es_main" / "gain_vs_direct_lora_k200.png").exists()
     assert all(p.stat().st_size > 1000 for p in made)
+
+
+def test_charts_smoke_folder(tmp_path):
+    """A --limit run folder (one k, one seed) still gets its charts."""
+    _write_runs(tmp_path / "mql_main_limit100")
+    for d in (tmp_path / "mql_main_limit100").glob("*/k*"):
+        if d.name not in ("k0", "k50"):
+            import shutil
+            shutil.rmtree(d)
+    made = make_charts([str(tmp_path / "mql_main_limit100")], str(tmp_path / "out"))
+    assert {"ranking_k50.png", "plan_vs_grounding.png"} <= {p.name for p in made}
 
 
 def test_method_colors_stable():

@@ -84,6 +84,10 @@ class MockClient(LLMClient):
 _HF_BASES: dict[tuple, dict[str, Any]] = {}
 
 
+class AdapterMissing(FileNotFoundError):
+    """A method names a local LoRA adapter that has not been trained."""
+
+
 class HFClient(LLMClient):
     """Plain PyTorch inference (transformers + PEFT), no server.
 
@@ -118,9 +122,11 @@ class HFClient(LLMClient):
         if adapter:
             name = re.sub(r"\W", "_", str(adapter))
             if name not in self.base["adapters"]:
-                if not Path(adapter, "adapter_config.json").exists() and Path(adapter).parent.exists():
-                    raise FileNotFoundError(f"LoRA adapter {adapter} is not trained yet "
-                                            "(see notebooks/training)")
+                ap = Path(adapter)
+                if not (ap / "adapter_config.json").exists() and (
+                        ap.is_absolute() or len(ap.parts) != 2 or ap.parent.exists()):   # local path, not a hub id
+                    raise AdapterMissing(f"LoRA adapter {adapter} is not trained yet "
+                                         "(see notebooks/training)")
                 from peft import PeftModel
 
                 from nl2xq.progress import log
