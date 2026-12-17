@@ -83,5 +83,5 @@ echo
 echo "=== summary ($(( SECONDS / 60 )) min in total)"
 printf '  %s\n' "${SUMMARY[@]}"
 grep -h "skipped because their adapter" -A20 "$LOG"/*.log 2>/dev/null | grep -E "^\s+\S+ k=" | sort -u \
-  | sed 's/^/  not trained: /'
+  | sed -E 's/^[[:space:]]+/  not trained: /'
 echo "charts: $OUT"

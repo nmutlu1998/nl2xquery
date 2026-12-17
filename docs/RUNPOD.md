@@ -228,6 +228,9 @@ python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
    (writes to `runs/<name>_limit100`, next to the baseline smoke runs). Methods whose
    adapter is not trained yet are skipped with a warning; train it and rerun the command.
 
+   All of it in one go (runs in order, logs to `outputs/smoke_plan/`, charts to
+   `outputs/charts_smoke_k50_n100/`): `bash scripts/smoke_plan.sh`. Or step by step:
+
    ```bash
    nl2xq run --config configs/mql_main.json --only two_stage_template two_stage_lora self_consistency --ks 50 --seeds 0 --limit 100
    nl2xq run --config configs/mql_ablations.json --ks 50 --seeds 0 --limit 100
