@@ -353,6 +353,36 @@ def run(config: str | Path, only: list[str] | None = None, overwrite: bool = Fal
     return out_root
 
 
+def reanalyse(config: str | Path, runs_dir: str | Path) -> list[Path]:
+    """Recompute ``errors.json`` (plan vs grounding analysis) of finished runs from
+    their saved ``preds.jsonl`` and ``eval.jsonl``: no model, no database."""
+    from dataclasses import fields
+
+    from nl2xq.eval.metrics import EvalRecord
+    cfg = json.loads(Path(config).read_text())
+    ctx = Context(cfg, Path(cfg.get("base_dir", ".")))
+    by_id = {e.id: e for e in ctx.test}
+    names = {f.name for f in fields(EvalRecord)}
+    out = []
+    for ev in sorted(Path(runs_dir).glob("*/k*/s*/eval.jsonl")):
+        d = ev.parent
+        preds = [Prediction(r["id"], r.get("query", ""), r.get("extra") or {}) for r in read_jsonl(d / "preds.jsonl")]
+        if not any("plan" in p.extra for p in preds):
+            continue
+        recs = [EvalRecord(**{k: v for k, v in r.items() if k in names}) for r in read_jsonl(ev)]
+        exs = [by_id[r.id] for r in recs if r.id in by_id]
+        if len(exs) < len(recs):
+            log.warning(f"{d}: {len(recs) - len(exs)} questions not in this config's test set, left out")
+        keep = {e.id for e in exs}
+        ea = analyse(exs, [p for p in preds if p.id in keep], [r for r in recs if r.id in keep], ctx.schemas)
+        (d / "errors.json").write_text(json.dumps(ea, indent=2))
+        c = ea["categories"]
+        log.info(f"{d}: correct {c.get('correct', 0)}, correct but plan differs {c.get('lucky_plan_wrong', 0)}, "
+                 f"plan error {c.get('plan_error', 0) + c.get('plan_unparseable', 0)} (n={ea['n']})")
+        out.append(d / "errors.json")
+    return out
+
+
 PARTIAL_PREDS, PARTIAL_USAGE = "preds.partial.jsonl", "usage.partial.json"
 
 

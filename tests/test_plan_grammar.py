@@ -49,3 +49,18 @@ def test_errors():
 def test_features():
     f = plan_features(parse_plan(TEXTS[1]))
     assert {"having", "agg:count", "order:agg", "limit", "filter:gte", "group:1"} <= f
+
+
+def test_plan_diff_lenient_follows_execution_metric():
+    from nl2xq.ir.grammar import parse_plan
+    from nl2xq.ir.plan import plan_diff
+    gold = parse_plan("FROM movies\nWHERE year > 2000\nSELECT title")
+    whole = parse_plan("FROM movies\nWHERE year > 2000")                       # whole documents
+    more = parse_plan("FROM movies\nWHERE year > 2000\nSELECT title, year\nORDER BY year")
+    fewer = parse_plan("FROM movies\nWHERE year > 2000\nSELECT year")
+    assert not plan_diff(gold, whole)["select"] and plan_diff(gold, whole, lenient=True)["select"]
+    d = plan_diff(gold, more, lenient=True)
+    assert d["select"] and d["order_by"]                       # extra column, order irrelevant
+    assert not plan_diff(gold, fewer, lenient=True)["select"]
+    top = parse_plan("FROM movies\nSELECT title\nORDER BY rating DESC\nLIMIT 2")
+    assert not plan_diff(top, parse_plan("FROM movies\nSELECT title\nLIMIT 2"), lenient=True)["order_by"]

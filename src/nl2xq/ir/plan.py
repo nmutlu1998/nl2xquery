@@ -258,12 +258,29 @@ def drop_implicit_count(p: Plan) -> Plan:
     return p
 
 
-def plan_diff(gold: Plan, pred: Plan, implicit_count: bool = False) -> dict[str, bool]:
-    """Per-component equality after canonicalisation (True == component correct)."""
+def plan_diff(gold: Plan, pred: Plan, implicit_count: bool = False, lenient: bool = False) -> dict[str, bool]:
+    """Per-component equality after canonicalisation (True == component correct).
+
+    ``lenient`` follows the execution metric, so that a plan is not called wrong
+    for a difference the result comparison cannot see:
+
+    * select: extra predicted columns are allowed (gold columns a subset of the
+      predicted ones; an empty predicted select returns whole documents / nodes)
+    * order_by: ignored when the gold plan neither sorts nor limits (results are
+      then compared as sets)
+    """
     if implicit_count:
         gold, pred = drop_implicit_count(gold), drop_implicit_count(pred)
     g, p = canonical(gold), canonical(pred)
-    return {c: repr(getattr(g, c)) == repr(getattr(p, c)) for c in COMPONENTS}
+    out = {c: repr(getattr(g, c)) == repr(getattr(p, c)) for c in COMPONENTS}
+    if lenient:
+        if not out["select"] and g.select:
+            gs, ps = {repr(e) for e in g.select}, {repr(e) for e in p.select}
+            whole = not p.select and all(isinstance(e, FieldRef) for e in g.select)
+            out["select"] = whole or gs <= ps
+        if not out["order_by"] and not g.order_by and g.limit is None:
+            out["order_by"] = True
+    return out
 
 
 def plans_equal(a: Plan, b: Plan, ignore: tuple[str, ...] = (), implicit_count: bool = False) -> bool:

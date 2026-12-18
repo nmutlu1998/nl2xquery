@@ -197,3 +197,14 @@ def test_run_selected_k_seed_and_limit(tmp_path):
            for i, c in enumerate(["a", "a", "a", "b", "b", "c"])]
     sub = balanced_subset(exs, 4)
     assert sorted(e.meta["category"] for e in sub) == ["a", "a", "b", "c"]
+
+
+def test_reanalyse_rewrites_errors_json(tmp_path):
+    from nl2xq.experiments.runner import reanalyse
+    cfg = setup(tmp_path)
+    root = run(cfg, only=["two_stage_rule"])
+    f = root / "two_stage_rule" / "k0" / "s0" / "errors.json"
+    f.unlink()
+    assert f in reanalyse(cfg, root)
+    e = json.loads(f.read_text())
+    assert e["categories"] == {"correct": 3} and e["plan_exact"] == 3

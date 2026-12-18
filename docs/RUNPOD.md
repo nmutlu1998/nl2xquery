@@ -229,6 +229,10 @@ python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
    plan?) and `plan_components.png` (which plan parts are wrong); every folder gets
    `ranking_k50.png` (all methods at one k, best first).
 
+   After a code update that changes the error analysis, refresh `errors.json` of finished
+   runs without the model or the databases, then redraw the charts:
+   `nl2xq reanalyse --config configs/mql_main.json --runs runs/mql_main_limit100`.
+
    Smoke test of the planner (CoT) part, one k and one seed on a category-balanced subset
    (writes to `runs/<name>_limit100`, next to the baseline smoke runs). Methods whose
    adapter is not trained yet are skipped with a warning; train it and rerun the command.

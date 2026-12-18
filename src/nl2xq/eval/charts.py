@@ -53,7 +53,8 @@ FAMILIES = [
 ]
 
 ERROR_GROUPS = [   # (label, error categories of error_analysis.classify)
-    ("correct", ["correct", "lucky_plan_wrong"]),
+    ("correct", ["correct"]),
+    ("correct, plan differs from gold", ["lucky_plan_wrong"]),
     ("plan error", ["plan_error", "plan_unparseable"]),
     ("grounding: syntax / runtime", ["grounding_syntax", "grounding_exec"]),
     ("grounding: access structure", ["grounding_access"]),
@@ -369,7 +370,8 @@ GROUNDING = ("grounding_syntax", "grounding_exec", "grounding_unfaithful", "grou
 def _plan_rows(runs) -> list[tuple[str, str, float, float, int]]:
     """(method, k, plan accuracy, grounding accuracy, n) for runs with errors.json.
 
-    plan accuracy     = predicted plan == gold plan, over questions the plan grammar covers
+    plan accuracy     = predicted plan == gold plan (compared as leniently as results),
+                        over questions the plan grammar covers
     grounding accuracy = query executes correctly, over questions whose plan was right
     """
     rows = []

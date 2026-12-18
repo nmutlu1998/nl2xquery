@@ -299,6 +299,12 @@ def cmd_report(a):
         plot_curves(a.runs, a.plot)
 
 
+def cmd_reanalyse(a):
+    from nl2xq.experiments.runner import reanalyse
+    files = reanalyse(a.config, a.runs)
+    print(f"rewrote {len(files)} errors.json file(s)")
+
+
 def cmd_charts(a):
     from nl2xq.eval.charts import make_charts
     for p in make_charts(a.runs, a.out, a.k, a.reference):
@@ -472,6 +478,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--output")
     p.add_argument("--plot")
     p.set_defaults(fn=cmd_report)
+
+    p = sub.add_parser("reanalyse", help="recompute errors.json of finished two-stage runs (no model, no database)")
+    p.add_argument("--config", required=True, help="the experiment config the runs were made with")
+    p.add_argument("--runs", required=True, help="runs/<experiment> folder, e.g. runs/mql_main_limit100")
+    p.set_defaults(fn=cmd_reanalyse)
 
     p = sub.add_parser("charts", help="evaluation charts (PNG) from runs folders")
     p.add_argument("--runs", nargs="+", required=True, help="one or more runs/<experiment> folders")
