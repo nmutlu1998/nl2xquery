@@ -106,3 +106,36 @@ def test_missing_local_adapter_is_reported(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(cl.AdapterMissing):
         cl.HFClient("qwen", adapter="adapters/mql/cust_k50_s0")
+
+
+def test_oom_halves_batch_then_samples(monkeypatch):
+    """CUDA out-of-memory: retry with fewer prompts, then fewer samples; the run goes on."""
+    torch = pytest.importorskip("torch")
+    import nl2xq.llm.client as cl
+    c = cl.HFClient.__new__(cl.HFClient)
+    cl.LLMClient.__init__(c)
+    c.batch_size = 8
+    seen = []
+
+    def fake(chunk, n, temperature, max_new_tokens):
+        seen.append((len(chunk), n))
+        if len(chunk) * n > 4:
+            raise torch.cuda.OutOfMemoryError("fake")
+        return [[cl.Generation(f"{p}-{i}", 1) for i in range(n)] for p in chunk]
+    monkeypatch.setattr(c, "_gen_chunk", fake)
+    monkeypatch.setattr(cl, "_free_cuda", lambda: None)
+    out = c._generate([f"p{i}" for i in range(8)], 1, 0.0, 16, None)
+    assert [g[0].text for g in out] == [f"p{i}-0" for i in range(8)] and c.batch_size == 4
+    out = c._generate(["q"], 6, 0.7, 16, None)              # 1 prompt x 6 samples -> 3 + 3
+    assert len(out) == 1 and len(out[0]) == 6
+
+
+def test_env_overrides_every_hf_client(monkeypatch):
+    import nl2xq.llm.client as cl
+    monkeypatch.setenv("NL2XQ_LOAD_IN_4BIT", "1")
+    monkeypatch.setenv("NL2XQ_BATCH_SIZE", "2")
+    s = cl.hf_env_overrides({"model": "m", "batch_size": 8})
+    assert s == {"model": "m", "batch_size": 2, "load_in_4bit": True}
+    monkeypatch.setenv("NL2XQ_LOAD_IN_4BIT", "")
+    monkeypatch.delenv("NL2XQ_BATCH_SIZE")
+    assert cl.hf_env_overrides({"model": "m", "load_in_4bit": False}) == {"model": "m", "load_in_4bit": False}

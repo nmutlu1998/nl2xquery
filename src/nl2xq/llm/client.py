@@ -160,25 +160,88 @@ class HFClient(LLMClient):
         if seed is not None:
             torch.manual_seed(seed)
         out: list[list[Generation]] = []
-        for i in range(0, len(prompts), self.batch_size):
+        i = 0
+        while i < len(prompts):
             chunk = prompts[i:i + self.batch_size]
-            texts = [self.tok.apply_chat_template(p, tokenize=False, add_generation_prompt=True) for p in chunk]
-            enc = self.tok(texts, return_tensors="pt", padding=True).to(self.model.device)
-            with torch.no_grad(), self._context():
-                gen = self.model.generate(
-                    **enc, max_new_tokens=max_new_tokens, do_sample=temperature > 0,
-                    temperature=temperature if temperature > 0 else None, top_p=0.95 if temperature > 0 else None,
-                    num_return_sequences=n, pad_token_id=self.tok.pad_token_id)
-            gen = gen[:, enc["input_ids"].shape[1]:]
-            self.usage.prompt_tokens += int(enc["attention_mask"].sum()) * n
-            for j in range(len(chunk)):
-                gs = []
-                for k in range(n):
-                    ids = gen[j * n + k]
-                    ids = ids[ids != self.tok.pad_token_id]
-                    gs.append(Generation(self.tok.decode(ids, skip_special_tokens=True), int(len(ids))))
-                out.append(gs)
+            out.extend(self._gen_safe(chunk, n, temperature, max_new_tokens))
+            i += len(chunk)
         return out
+
+    def _gen_safe(self, chunk, n, temperature, max_new_tokens) -> list[list[Generation]]:
+        """Generate; on CUDA out-of-memory free the cache and retry with half the
+        prompts (later batches stay smaller), then with half the samples per
+        prompt. A single prompt that still does not fit yields an empty answer
+        (counted as wrong) instead of stopping the run."""
+        import torch
+        try:
+            return self._gen_chunk(chunk, n, temperature, max_new_tokens)
+        except torch.cuda.OutOfMemoryError:
+            pass
+        _free_cuda()
+        from nl2xq.progress import log
+        if len(chunk) > 1:
+            half = len(chunk) // 2
+            if self.batch_size > half:
+                log.warning(f"CUDA out of memory with {len(chunk)} prompts x {n} samples: "
+                            f"batch size {self.batch_size} -> {half} from now on")
+                self.batch_size = half
+            return (self._gen_safe(chunk[:half], n, temperature, max_new_tokens)
+                    + self._gen_safe(chunk[half:], n, temperature, max_new_tokens))
+        if n > 1:
+            a = n // 2
+            log.warning(f"CUDA out of memory with 1 prompt x {n} samples: generating {a} + {n - a}")
+            first = self._gen_safe(chunk, a, temperature, max_new_tokens)[0]
+            return [first + self._gen_safe(chunk, n - a, temperature, max_new_tokens)[0]]
+        log.warning("CUDA out of memory on a single prompt even at batch size 1: empty answer")
+        return [[Generation("", 0)]]
+
+    def _gen_chunk(self, chunk, n, temperature, max_new_tokens) -> list[list[Generation]]:
+        import torch
+        texts = [self.tok.apply_chat_template(p, tokenize=False, add_generation_prompt=True) for p in chunk]
+        enc = self.tok(texts, return_tensors="pt", padding=True).to(self.model.device)
+        with torch.no_grad(), self._context():
+            gen = self.model.generate(
+                **enc, max_new_tokens=max_new_tokens, do_sample=temperature > 0,
+                temperature=temperature if temperature > 0 else None, top_p=0.95 if temperature > 0 else None,
+                num_return_sequences=n, pad_token_id=self.tok.pad_token_id)
+        gen = gen[:, enc["input_ids"].shape[1]:]
+        self.usage.prompt_tokens += int(enc["attention_mask"].sum()) * n
+        out = []
+        for j in range(len(chunk)):
+            gs = []
+            for k in range(n):
+                ids = gen[j * n + k]
+                ids = ids[ids != self.tok.pad_token_id]
+                gs.append(Generation(self.tok.decode(ids, skip_special_tokens=True), int(len(ids))))
+            out.append(gs)
+        del gen, enc
+        return out
+
+
+def _free_cuda() -> None:
+    import gc
+
+    import torch
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def hf_env_overrides(spec: dict[str, Any]) -> dict[str, Any]:
+    """``NL2XQ_LOAD_IN_4BIT=1`` (or 0) and ``NL2XQ_BATCH_SIZE=<n>`` apply to every
+    in-process client (planner, customizer, baselines, self-consistency), so one
+    GPU setting holds for a whole run without editing the configs. With 4-bit
+    everywhere all methods share one 4-bit copy of the base model."""
+    spec = dict(spec)
+    q = os.environ.get("NL2XQ_LOAD_IN_4BIT", "").strip().lower()
+    if q in ("1", "true", "yes"):
+        spec["load_in_4bit"] = True
+    elif q in ("0", "false", "no"):
+        spec["load_in_4bit"] = False
+    b = os.environ.get("NL2XQ_BATCH_SIZE", "").strip()
+    if b.isdigit() and int(b) > 0:
+        spec["batch_size"] = int(b)
+    return spec
 
 
 class OpenAICompatClient(LLMClient):
@@ -234,7 +297,7 @@ def make_client(spec: dict[str, Any]) -> LLMClient:
     spec = dict(spec)
     backend = spec.pop("backend")
     if backend == "hf":
-        return HFClient(**spec)
+        return HFClient(**hf_env_overrides(spec))
     if backend == "openai":
         # "adapter"/"base_model" are metadata for `nl2xq prepare` (the served LoRA is addressed by "model")
         spec.pop("adapter", None)
