@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# Smoke test of the planner (CoT) part, then charts.
+# Run one k / seed for every language (planner part by default, or every method), then charts.
 #
 #   bash scripts/smoke_plan.sh                 # k=50, seed 0, 100 test questions
 #   LIMIT=50 K=50 bash scripts/smoke_plan.sh   # smaller / other k
-#   LANGS="mql es" ABLATIONS=0 bash scripts/smoke_plan.sh
+#   LIMIT=0 METHODS=all bash scripts/smoke_plan.sh   # every method, full test set (k=50, seed 0)
+#
+# LIMIT=0 uses the whole test set and writes to runs/<lang>_main (the real results
+# folders, so later full runs skip what is done). METHODS=all runs every method of
+# the configs: baselines, direct LoRA, seq FT, planner + template / LoRA customizer,
+# self-consistency. Methods without k (zero-shot, SQL pivot) run at k=0.
+#
+#   LANGS="mql es" ABLATIONS=0 bash scripts/smoke_plan.sh   # some languages only
 #
 # Every step is resumable: if the pod stops, run the script again and finished
 # runs are skipped. One failing step does not stop the others; the summary at
@@ -35,7 +42,11 @@ if ! command -v nl2xq >/dev/null; then
 fi
 python -c "import torch; print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none')"
 
-LOG=outputs/smoke_plan
+if [ "$LIMIT" = 0 ]; then SUFFIX=""; LIMIT_ARGS=(); else SUFFIX="_limit${LIMIT}"; LIMIT_ARGS=(--limit "$LIMIT"); fi
+# shellcheck disable=SC2206
+if [ "$METHODS" = all ]; then ONLY_ARGS=(); else ONLY_ARGS=(--only $METHODS); fi
+
+LOG=outputs/runs_k${K}_s${SEED}${SUFFIX}
 mkdir -p "$LOG"
 declare -a SUMMARY=()
 
@@ -53,29 +64,28 @@ step() {   # step <name> <command...>
 
 # --- runs ------------------------------------------------------------------
 for lang in $LANGS; do
-  # shellcheck disable=SC2086
-  step "plan_${lang}" nl2xq run --config "configs/${lang}_main.json" --only $METHODS \
-       --ks "$K" --seeds "$SEED" --limit "$LIMIT"
+  step "run_${lang}" nl2xq run --config "configs/${lang}_main.json" "${ONLY_ARGS[@]}" \
+       --ks "$K" --seeds "$SEED" "${LIMIT_ARGS[@]}"
 done
 if [ "$ABLATIONS" = 1 ]; then
-  step "ablations_mql" nl2xq run --config configs/mql_ablations.json --ks "$K" --seeds "$SEED" --limit "$LIMIT"
+  step "ablations_mql" nl2xq run --config configs/mql_ablations.json --ks "$K" --seeds "$SEED" "${LIMIT_ARGS[@]}"
 fi
 
 # --- charts ----------------------------------------------------------------
 dirs=()
 for lang in $LANGS; do
-  [ -d "runs/${lang}_main_limit${LIMIT}" ] && dirs+=("runs/${lang}_main_limit${LIMIT}")
+  [ -d "runs/${lang}_main${SUFFIX}" ] && dirs+=("runs/${lang}_main${SUFFIX}")
 done
 REF=two_stage_lora
-if ! ls runs/*_main_limit"${LIMIT}"/two_stage_lora/k"${K}"/s*/metrics.json >/dev/null 2>&1; then
+if ! ls runs/*_main"${SUFFIX}"/two_stage_lora/k"${K}"/s*/metrics.json >/dev/null 2>&1; then
   REF=two_stage_template            # customizer adapters not trained yet
 fi
-OUT=outputs/charts_smoke_k${K}_n${LIMIT}
+OUT=outputs/charts_k${K}_s${SEED}${SUFFIX}
 if [ ${#dirs[@]} -gt 0 ]; then
   step charts nl2xq charts --runs "${dirs[@]}" --out "$OUT" --k "$K" --reference "$REF"
 fi
-if [ "$ABLATIONS" = 1 ] && [ -d "runs/mql_ablations_limit${LIMIT}" ]; then
-  step charts_ablations nl2xq charts --runs "runs/mql_ablations_limit${LIMIT}" --out "$OUT/ablations" \
+if [ "$ABLATIONS" = 1 ] && [ -d "runs/mql_ablations${SUFFIX}" ]; then
+  step charts_ablations nl2xq charts --runs "runs/mql_ablations${SUFFIX}" --out "$OUT/ablations" \
        --k "$K" --reference oracle_plan+template
 fi
 
