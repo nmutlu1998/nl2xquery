@@ -247,6 +247,20 @@ python -m ipykernel install --user --name nl2xq --display-name "nl2xq (venv)"
    nl2xq charts --runs runs/mql_ablations_limit100 --out outputs/charts_smoke/ablations --k 50 --reference oracle_plan+template
    ```
 
+### Plan vs. examples (MQL ablation)
+
+Does the two-stage gain come from the plan or from the examples? `configs/mql_plan_vs_examples.json`
+crosses *plan shown / hidden* with *no examples / examples picked by question / examples picked by
+plan*, in the same stage-2 prompt; the planner runs once and every cell reuses its plans.
+
+```bash
+bash scripts/smoke_plan_vs_examples.sh             # k=0 and 50, seed 0, 100 questions
+LIMIT=0 bash scripts/smoke_plan_vs_examples.sh     # full test set
+```
+
+Charts (`plan_vs_examples_k50.png` is the main one) and significance reports against the
+two-stage method and few-shot land in `outputs/plan_vs_examples[_limitN]/`.
+
 ## 7. Getting results off the pod
 
 `runpodctl send outputs/` (or `runs/`, `adapters/`), or download from JupyterLab.

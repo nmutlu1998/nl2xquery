@@ -1,0 +1,219 @@
+{
+  "name": "mql_plan_vs_examples",
+  "language": "mql",
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "ks": [
+    0,
+    50
+  ],
+  "selection": "diverse",
+  "data": {
+    "train": "data/processed/mql_train.jsonl",
+    "test": "data/processed/mql_test.jsonl",
+    "schemas": "resources/schemas/sample_mflix.json",
+    "sql_pool": "data/sql/spider_pool.jsonl"
+  },
+  "executor": {
+    "type": "mongo",
+    "uri": "env:MONGO_URI|mongodb://localhost:27017"
+  },
+  "training": {
+    "data_dir": "runs/mql_main/sft",
+    "lora": {
+      "r": 16,
+      "alpha": 32,
+      "dropout": 0.05,
+      "lr": 0.0002,
+      "epochs": 3,
+      "min_steps": 100,
+      "batch_size": 4,
+      "grad_accum": 4,
+      "max_len": 3072
+    },
+    "sql_adapter": "adapters/sql_stage1",
+    "sql_data": "data/sql/plans.jsonl",
+    "sql_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+    "planner_data": "data/sql/plans.jsonl",
+    "sql_schemas": "data/sql/schemas.json",
+    "planner_adapter": "adapters/planner_cot",
+    "planner_model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+    "planner_cot": true
+  },
+  "description": "Plan vs examples: the stage-2 prompt with or without the plan, with no examples, examples picked by question (BM25, like few-shot) or by plan (template library). One factor changes between neighbouring cells; every variant reuses the plans of plan+ex_by_plan, so the planner runs once.",
+  "methods": [
+    {
+      "name": "plan+ex_by_plan",
+      "type": "two_stage",
+      "ks": [
+        50
+      ],
+      "planner": {
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true,
+          "adapter": "adapters/planner_cot"
+        },
+        "cot": true
+      },
+      "customizer": {
+        "type": "template",
+        "n_templates": 4,
+        "retrieve_by": "plan",
+        "show_plan": true,
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true
+        }
+      }
+    },
+    {
+      "name": "plan_only",
+      "type": "two_stage",
+      "ks": [
+        0
+      ],
+      "planner": {
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true,
+          "adapter": "adapters/planner_cot"
+        },
+        "cot": true
+      },
+      "customizer": {
+        "type": "template",
+        "n_templates": 0,
+        "retrieve_by": "plan",
+        "show_plan": true,
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true
+        }
+      },
+      "plans_from": "plan+ex_by_plan"
+    },
+    {
+      "name": "ex_by_plan",
+      "type": "two_stage",
+      "ks": [
+        50
+      ],
+      "planner": {
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true,
+          "adapter": "adapters/planner_cot"
+        },
+        "cot": true
+      },
+      "customizer": {
+        "type": "template",
+        "n_templates": 4,
+        "retrieve_by": "plan",
+        "show_plan": false,
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true
+        }
+      },
+      "plans_from": "plan+ex_by_plan"
+    },
+    {
+      "name": "plan+ex_by_question",
+      "type": "two_stage",
+      "ks": [
+        50
+      ],
+      "planner": {
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true,
+          "adapter": "adapters/planner_cot"
+        },
+        "cot": true
+      },
+      "customizer": {
+        "type": "template",
+        "n_templates": 4,
+        "retrieve_by": "question",
+        "show_plan": true,
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true
+        }
+      },
+      "plans_from": "plan+ex_by_plan"
+    },
+    {
+      "name": "ex_by_question",
+      "type": "two_stage",
+      "ks": [
+        50
+      ],
+      "planner": {
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true,
+          "adapter": "adapters/planner_cot"
+        },
+        "cot": true
+      },
+      "customizer": {
+        "type": "template",
+        "n_templates": 4,
+        "retrieve_by": "question",
+        "show_plan": false,
+        "client": {
+          "backend": "hf",
+          "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+          "batch_size": 4,
+          "load_in_4bit": true
+        }
+      },
+      "plans_from": "plan+ex_by_plan"
+    },
+    {
+      "name": "zero_shot",
+      "type": "zero_shot",
+      "client": {
+        "backend": "hf",
+        "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "batch_size": 4,
+        "load_in_4bit": true
+      }
+    },
+    {
+      "name": "fewshot_qsim",
+      "type": "fewshot_qsim",
+      "n_shots": 4,
+      "client": {
+        "backend": "hf",
+        "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+        "batch_size": 4,
+        "load_in_4bit": true
+      }
+    }
+  ]
+}

@@ -38,21 +38,46 @@ class Customizer:
 
 
 class _LLMCustomizer(Customizer):
+    """``retrieve_by``: how the ``n_templates`` examples are chosen -- ``"plan"``
+    (template library: plan intent + field types, the method's default) or
+    ``"question"`` (BM25 over the questions of ``pool``, like the few-shot
+    baseline). ``show_plan=False`` leaves the plan out of the prompt (examples
+    become question -> query): the plan-vs-examples ablations."""
+
     def __init__(self, language: str, client: LLMClient, library: TemplateLibrary | None = None,
-                 n_templates: int = 4, max_new_tokens: int = 512):
+                 n_templates: int = 4, max_new_tokens: int = 512, retrieve_by: str = "plan",
+                 pool: list[Example] | None = None, show_plan: bool = True):
         super().__init__(language)
         self.client, self.library = client, library
         self.n_templates, self.max_new_tokens = n_templates, max_new_tokens
+        if retrieve_by not in ("plan", "question"):
+            raise ValueError(f"retrieve_by must be 'plan' or 'question', not {retrieve_by!r}")
+        self.retrieve_by, self.pool, self.show_plan = retrieve_by, list(pool or []), show_plan
+        self._bm25 = None
+        if retrieve_by == "question" and self.pool:
+            from nl2xq.retrieval.bm25 import BM25
+            self._bm25 = BM25([e.question for e in self.pool])
 
     def templates(self, ex: Example, schema: Schema | None, plan: Plan | None) -> list[tuple[str, str, str, str]]:
-        if self.library is None or self.n_templates == 0:
+        if self.n_templates == 0:
+            return []
+        if self.retrieve_by == "question":
+            if self._bm25 is None:
+                return []
+            excl = {i for i, e in enumerate(self.pool) if e.id == ex.id}
+            idx = self._bm25.top_k(ex.question, self.n_templates, excl)
+            # most similar last, closest to the question
+            return [("", self.pool[i].question, self.pool[i].meta.get("gold_plan", ""), self.pool[i].query)
+                    for i in reversed(idx)]
+        if self.library is None:
             return []
         hits = self.library.retrieve(plan, schema, self.n_templates, exclude_ids={ex.id}, question=ex.question)
         # most relevant last, closest to the question
         return [(t.skeleton, e.question, e.plan or "", e.query) for t, e, _ in reversed(hits)]
 
     def build_prompt(self, ex, schema, plan_text, plan):
-        return customizer_prompt(ex.question, schema, plan_text, self.language, self.templates(ex, schema, plan))
+        return customizer_prompt(ex.question, schema, plan_text, self.language, self.templates(ex, schema, plan),
+                                 show_plan=self.show_plan)
 
     def customize(self, examples, plans, schemas, n=1, temperature=0.0):
         prompts = [self.build_prompt(e, schemas.get(e.db_id), pt, p) for e, (pt, p) in zip(examples, plans)]

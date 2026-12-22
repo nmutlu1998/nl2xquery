@@ -208,3 +208,62 @@ def test_reanalyse_rewrites_errors_json(tmp_path):
     assert f in reanalyse(cfg, root)
     e = json.loads(f.read_text())
     assert e["categories"] == {"correct": 3} and e["plan_exact"] == 3
+
+
+def test_plan_vs_examples_ablations(tmp_path):
+    """Plan hidden / examples by question reuse the reference plans; k=0 has no examples."""
+    cfg_path = setup(tmp_path)
+    cfg = json.loads(cfg_path.read_text())
+    planner = cfg["methods"][2]["planner"]
+    cust = {"type": "template", "n_templates": 2, "client": {"backend": "mock", "rules": [
+        ["Plan:", "```\ndb.movies.countDocuments({year: {$gt: 2000}})\n```"]],
+        "reply": "```\ndb.movies.find({})\n```"}}
+    cfg["methods"] = [
+        {"name": "ref", "type": "two_stage", "ks": [2], "planner": planner, "customizer": cust},
+        {"name": "plan_only", "type": "two_stage", "planner": planner, "plans_from": "ref",
+         "customizer": {**cust, "n_templates": 0}},
+        {"name": "ex_by_question", "type": "two_stage", "ks": [2], "planner": planner, "plans_from": "ref",
+         "customizer": {**cust, "retrieve_by": "question", "show_plan": False}},
+        {"name": "tpl_k0", "type": "two_stage", "ks": [0], "planner": planner, "plans_from": "ref",
+         "customizer": cust},
+    ]
+    cfg["seeds"] = [0]
+    cfg_path.write_text(json.dumps(cfg))
+    root = run(cfg_path)
+    preds = {m: [json.loads(l) for l in (root / m / k / "s0" / "preds.jsonl").read_text().splitlines()]
+             for m, k in [("ref", "k2"), ("plan_only", "k0"), ("ex_by_question", "k2"), ("tpl_k0", "k0")]}
+    assert not any(p["extra"].get("plan_reused") for p in preds["ref"])
+    for m in ("plan_only", "ex_by_question", "tpl_k0"):
+        assert all(p["extra"].get("plan_reused") for p in preds[m])
+        assert [p["extra"]["plan"] for p in preds[m]] == [p["extra"]["plan"] for p in preds["ref"]]
+    # the plan-hidden prompt has no "Plan:", so the mock gives its default answer
+    assert all(p["query"] == "db.movies.find({})" for p in preds["ex_by_question"])
+
+
+def test_customizer_prompt_variants():
+    from nl2xq.data.examples import Example
+    from nl2xq.llm.client import MockClient
+    from nl2xq.methods.customizer import TemplateCustomizer
+    pool = [Example("a", "titles of drama movies", "db.movies.find({genres: 'Drama'}, {title: 1})", "mql", "cine",
+                    {"gold_plan": "FROM movies\nWHERE genres = 'Drama'\nSELECT title"}),
+            Example("b", "count all users", "db.users.countDocuments({})", "mql", "cine")]
+    ex = Example("t", "titles of comedy movies", "", "mql", "cine")
+    c = TemplateCustomizer("mql", MockClient(lambda m, i: ""), None, 1, retrieve_by="question", pool=pool)
+    user = c.build_prompt(ex, None, "FROM movies", None)[-1]["content"]
+    assert "drama movies" in user and "Plan:\nFROM movies" in user and "plan: FROM movies" in user
+    c.show_plan = False
+    user = c.build_prompt(ex, None, "FROM movies", None)[-1]["content"]
+    assert "drama movies" in user and "Plan" not in user and "plan:" not in user
+
+
+def test_template_customizer_has_no_examples_at_k0(tmp_path):
+    """k=0 means no target examples: the template library is not filled from the training set."""
+    from nl2xq.experiments.runner import Context, build_method
+    cfg = json.loads(setup(tmp_path).read_text())
+    ctx = Context(cfg, tmp_path)
+    spec = {"type": "two_stage", "planner": cfg["methods"][2]["planner"],
+            "customizer": {"type": "template", "n_templates": 4, "client": {"backend": "mock", "reply": ""}}}
+    assert build_method(spec, ctx, 0, 0, tmp_path / "r").customizer.library is None
+    assert build_method(spec, ctx, 2, 0, tmp_path / "r").customizer.library is not None
+    full = {**spec, "customizer": {**spec["customizer"], "library_from": "full"}}
+    assert build_method(full, ctx, 0, 0, tmp_path / "r").customizer.library is not None

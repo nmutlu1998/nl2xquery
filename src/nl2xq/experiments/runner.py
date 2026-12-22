@@ -233,22 +233,49 @@ def build_method(spec: dict[str, Any], ctx: Context, k: int | str, seed: int, ru
         cs = spec["customizer"]
         ctype = cs["type"]
         lib = None
-        if cs.get("n_templates", 4 if ctype == "template" else 0):
-            src = pool if cs.get("library_from", "pool") == "pool" and pool else ctx.train
+        n_tpl = cs.get("n_templates", 4 if ctype == "template" else 0)
+        # examples come from the k-example pool only: at k=0 there are none
+        # ("library_from": "full" is the explicit all-training-data ablation)
+        src = ctx.train if cs.get("library_from", "pool") == "full" else pool
+        if n_tpl and src and cs.get("retrieve_by", "plan") == "plan":
             lib = ctx.library(src, f"{cs.get('library_from', 'pool')}-{k}-{seed}-{strategy}")
+        extra = {"retrieve_by": cs.get("retrieve_by", "plan"), "pool": src, "show_plan": cs.get("show_plan", True)}
         if ctype == "template":
-            cust = TemplateCustomizer(lang, ctx.client(cs["client"]), lib, cs.get("n_templates", 4))
+            cust = TemplateCustomizer(lang, ctx.client(cs["client"]), lib, n_tpl, **extra)
         elif ctype == "lora":
-            cust = LoRACustomizer(lang, ctx.client(cs["client"]), lib, cs.get("n_templates", 0))
+            cust = LoRACustomizer(lang, ctx.client(cs["client"]), lib, n_tpl, **extra)
         elif ctype == "rule":
             cust = RuleCustomizer(lang)
         else:
             raise ValueError(ctype)
         fb = build_method(spec["fallback"], ctx, k, seed, run_dir) if spec.get("fallback") else None
+        cached = _reuse_plans(spec["plans_from"], run_dir, k, seed) if spec.get("plans_from") else None
         return TwoStage(lang, planner, cust, oracle_plans=spec.get("oracle_plans", False),
                         fallback=fb, n_custom=spec.get("n_custom", 1),  # type: ignore[arg-type]
-                        executor=ctx.executor if spec.get("n_custom", 1) > 1 else None)
+                        executor=ctx.executor if spec.get("n_custom", 1) > 1 else None, cached_plans=cached)
     raise ValueError(f"unknown method type {t}")
+
+
+def _reuse_plans(method: str, run_dir: Path, k: Any, seed: int) -> dict[str, dict[str, Any]]:
+    """Planner outputs of another method of the same experiment (same seed; the
+    planner does not depend on k), so ablations that only change stage 2 see
+    exactly the same plans and the planner runs once. Questions without a saved
+    plan are planned again."""
+    root = run_dir.parent.parent.parent / method
+    dirs = [root / f"k{k}" / f"s{seed}"] + sorted(p for p in root.glob(f"k*/s{seed}") if p.parent.name != f"k{k}")
+    out: dict[str, dict[str, Any]] = {}
+    for d in dirs:
+        for f in (d / "preds.jsonl", d / PARTIAL_PREDS):
+            if f.exists():
+                for r in read_jsonl(f):
+                    ex = r.get("extra") or {}
+                    if "plan" in ex and r["id"] not in out:
+                        out[r["id"]] = ex
+    if out:
+        log.info(f"reusing {len(out)} plans of {method} (seed {seed})")
+    else:
+        log.warning(f"no saved plans of {method} for seed {seed}: the planner runs for this method")
+    return out
 
 
 def _needs_k(spec: dict[str, Any]) -> bool:

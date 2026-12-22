@@ -76,3 +76,17 @@ def test_charts_smoke_folder(tmp_path):
 def test_method_colors_stable():
     assert method_colors(["zero_shot"])["zero_shot"] == method_colors(
         ["zero_shot", "direct_lora", "two_stage_lora"])["zero_shot"]
+
+
+def test_plan_vs_examples_chart(tmp_path):
+    root = tmp_path / "mql_plan_vs_examples"
+    acc = {"zero_shot": "0", "ex_by_question": "50", "ex_by_plan": "50", "plan_only": "0",
+           "plan+ex_by_question": "50", "plan+ex_by_plan": "50"}
+    for i, (m, k) in enumerate(acc.items()):
+        d = root / m / f"k{k}" / "s0"
+        d.mkdir(parents=True)
+        ev = [{"id": f"q{j}", "correct": j % (i + 2) == 0} for j in range(20)]
+        (d / "metrics.json").write_text(json.dumps({"ex_acc": sum(e["correct"] for e in ev) / 20}))
+        (d / "eval.jsonl").write_text("\n".join(json.dumps(e) for e in ev))
+    made = make_charts([str(root)], str(tmp_path / "out"), k="50", reference="plan+ex_by_plan")
+    assert "plan_vs_examples_k50.png" in {p.name for p in made}

@@ -38,8 +38,10 @@ class TwoStage(Method):
 
     def __init__(self, language: str, planner: Planner | None, customizer: Customizer,
                  oracle_plans: bool = False, fallback: PromptMethod | None = None,
-                 n_custom: int = 1, temperature: float = 0.7, executor: Executor | None = None):
+                 n_custom: int = 1, temperature: float = 0.7, executor: Executor | None = None,
+                 cached_plans: dict[str, dict] | None = None):
         super().__init__(language)
+        self.cached_plans = cached_plans or {}
         if planner is None and not oracle_plans:
             raise ValueError("planner required unless oracle_plans=True")
         self.planner, self.customizer = planner, customizer
@@ -52,10 +54,25 @@ class TwoStage(Method):
             plans = [(e.meta.get("gold_plan", ""), try_parse_plan(e.meta.get("gold_plan", ""))) for e in examples]
             plan_info = [{"plan": pt, "plan_ok": p is not None, "plan_tokens": 0} for pt, p in plans]
         else:
-            outs = self.planner.plan(examples, schemas)  # type: ignore[union-attr]
-            plans = [(o.text, o.plan) for o in outs]
-            plan_info = [{"plan": o.text, "plan_ok": o.plan is not None, "cot": o.cot,
-                          "plan_tokens": o.gen_tokens} for o in outs]
+            plans = [("", None)] * len(examples)
+            plan_info: list[dict] = [{}] * len(examples)
+            todo = []
+            for i, e in enumerate(examples):
+                c = self.cached_plans.get(e.id)
+                if c is None:
+                    todo.append(i)
+                    continue
+                plans[i] = (c["plan"], try_parse_plan(c["plan"]))
+                plan_info[i] = {"plan": c["plan"], "plan_ok": plans[i][1] is not None, "cot": c.get("cot", ""),
+                                "plan_tokens": c.get("plan_tokens", 0), "plan_reused": True}
+            if todo:
+                if self.planner is None:
+                    raise ValueError("no planner and no saved plan for some questions")
+                outs = self.planner.plan([examples[i] for i in todo], schemas)
+                for i, o in zip(todo, outs):
+                    plans[i] = (o.text, o.plan)
+                    plan_info[i] = {"plan": o.text, "plan_ok": o.plan is not None, "cot": o.cot,
+                                    "plan_tokens": o.gen_tokens}
         preds: list[Prediction | None] = [None] * len(examples)
         # fallback for examples without a valid plan
         if self.fallback is not None:

@@ -134,33 +134,42 @@ def cot_request(question: str, schema_txt: str, sql: str, plan_text: str) -> lis
 # =============================================================== customizer
 def customizer_prompt(question: str, schema: Schema | None, plan_text: str, language: str,
                       templates: Iterable[tuple[str, str, str, str]] = (),
-                      shots: Iterable[tuple[str, str, str]] = ()) -> list[Message]:
+                      shots: Iterable[tuple[str, str, str]] = (), show_plan: bool = True) -> list[Message]:
     """``templates``: (skeleton, exemplar question, exemplar plan, exemplar query);
-    ``shots``: (question, plan, query) used as chat turns."""
+    ``shots``: (question, plan, query) used as chat turns. ``show_plan=False``
+    drops every plan (the question's and the exemplars'): same prompt, no plan."""
     name, rule = LANG[language]
-    sys = (f"You turn an intent plan into a {name}. {rule} The plan fixes the intent "
-           "(filters, aggregation, ordering, top-k); you decide how to reach the data in this "
-           "database (arrays, embedded/nested objects, text vs keyword fields, relationships). "
-           "Answer with the query only, inside a code block.")
+    if show_plan:
+        sys = (f"You turn an intent plan into a {name}. {rule} The plan fixes the intent "
+               "(filters, aggregation, ordering, top-k); you decide how to reach the data in this "
+               "database (arrays, embedded/nested objects, text vs keyword fields, relationships). "
+               "Answer with the query only, inside a code block.")
+    else:
+        sys = (f"You turn a question into a {name}. {rule} You decide the intent (filters, aggregation, "
+               "ordering, top-k) and how to reach the data in this database (arrays, embedded/nested "
+               "objects, text vs keyword fields, relationships). Answer with the query only, inside a code block.")
     msgs: list[Message] = [{"role": "system", "content": sys}]
     for q, p, a in shots:
-        msgs.append({"role": "user", "content": _cust_user(q, schema, p, [])})
+        msgs.append({"role": "user", "content": _cust_user(q, schema, p if show_plan else None, [])})
         msgs.append({"role": "assistant", "content": fence(a)})
-    msgs.append({"role": "user", "content": _cust_user(question, schema, plan_text, list(templates))})
+    tpl = list(templates) if show_plan else [(sk, eq, "", ex) for sk, eq, _, ex in templates]
+    msgs.append({"role": "user", "content": _cust_user(question, schema, plan_text if show_plan else None, tpl)})
     return msgs
 
 
-def _cust_user(q: str, schema: Schema | None, plan: str, templates: list) -> str:
+def _cust_user(q: str, schema: Schema | None, plan: str | None, templates: list) -> str:
     s = f"Schema (with field types):\n{schema_text(schema)}\n\n"
     if templates:
-        s += "Relevant query patterns for this kind of plan:\n"
+        s += ("Relevant query patterns for this kind of plan:\n" if plan is not None
+              else "Example questions with their queries:\n")
         for i, (sk, eq, ep, ex) in enumerate(templates, 1):
-            s += f"[{i}] pattern: {sk}\n    question: {eq}\n"
+            s += f"[{i}] " + (f"pattern: {sk}\n    " if sk else "") + f"question: {eq}\n"
             if ep:
                 s += "    plan: " + ep.replace("\n", " | ") + "\n"
             s += f"    query: {ex}\n"
         s += "\n"
-    return s + f"Question: {q}\n\nPlan:\n{plan}"
+    s += f"Question: {q}"
+    return s + (f"\n\nPlan:\n{plan}" if plan is not None else "")
 
 
 # ================================================================ extraction

@@ -14,6 +14,7 @@ Per experiment folder:
 * ``errors.png``            two-stage methods: correct / plan error / grounding error shares
 * ``plan_vs_grounding.png`` two-stage: plan accuracy (stage 1) vs query accuracy given a right plan
 * ``plan_components.png``   two-stage: which plan parts (where, group_by, ...) are wrong
+* ``plan_vs_examples_k<K>.png`` plan shown / hidden x no / question-picked / plan-picked examples
 
 With several folders also ``languages_k<K>.png`` (method x language at one k).
 
@@ -43,7 +44,9 @@ METHOD_ORDER = ["two_stage_lora", "direct_lora", "seq_ft", "two_stage_template",
 LABELS = {"two_stage_lora": "two-stage (LoRA customizer)", "two_stage_template": "two-stage (template)",
           "direct_lora": "direct LoRA", "seq_ft": "SQL→target seq. FT", "sql_pivot": "SQL pivot",
           "fewshot_qsim": "few-shot (similar q.)", "self_consistency": "self-consistency",
-          "zero_shot": "zero-shot"}
+          "zero_shot": "zero-shot", "plan+ex_by_plan": "plan + examples by plan",
+          "plan_only": "plan only", "ex_by_plan": "examples by plan, plan hidden",
+          "plan+ex_by_question": "plan + examples by question", "ex_by_question": "examples by question, no plan"}
 
 # panels of methods that answer one question each
 FAMILIES = [
@@ -488,6 +491,38 @@ def chart_ranking(runs, out: Path, title: str, k: str) -> Path | None:
     return p
 
 
+# rows: plan hidden / shown; columns: no examples / picked by question / picked by plan
+PLAN_EXAMPLE_GRID = [["zero_shot", "ex_by_question", "ex_by_plan"],
+                     ["plan_only", "plan+ex_by_question", "plan+ex_by_plan"]]
+
+
+def chart_plan_vs_examples(runs, out: Path, title: str, k: str) -> Path | None:
+    """Does the gain come from the plan or from the examples? (mql_plan_vs_examples)"""
+    from matplotlib.colors import LinearSegmentedColormap
+    plt = _plt()
+    curves = learning_curves(runs)
+    rows, cols = ["plan hidden", "plan shown"], ["no examples", "examples picked\nby question",
+                                                  "examples picked\nby plan"]
+    vals = {}
+    for r, names in zip(rows, PLAN_EXAMPLE_GRID):
+        for c, m in zip(cols, names):
+            v = _at_k(curves.get(m, {}), k)
+            if v:
+                vals[(r, c)] = v["mean"]
+    if len(vals) < 4:
+        return None
+    cmap = LinearSegmentedColormap.from_list("seq", SEQ)
+    fig, ax = plt.subplots(figsize=(7.2, 3.2))
+    _heatmap(ax, rows, cols, vals, cmap, 0, 1, lambda v: f"{100 * v:.1f}%")
+    ax.set_xticks(range(len(cols)), cols, rotation=0, ha="center")
+    ax.set_title(f"{title}: plan vs. examples, k={k}\n"
+                 "columns: which examples are shown; rows: is the plan in the prompt", loc="left")
+    p = out / f"plan_vs_examples_k{k}.png"
+    fig.savefig(p)
+    plt.close(fig)
+    return p
+
+
 def chart_languages(all_runs: dict[str, Any], out: Path, k: str) -> Path | None:
     plt = _plt()
     import numpy as np
@@ -551,6 +586,8 @@ def make_charts(run_dirs: list[str], out_dir: str, k: str | None = None,
         made.append(chart_errors(runs, d, title))
         made.append(chart_plan_vs_grounding(runs, d, title))
         made.append(chart_plan_components(runs, d, title))
+        if kk:
+            made.append(chart_plan_vs_examples(runs, d, title, kk))
     if len(all_runs) > 1:
         out.mkdir(parents=True, exist_ok=True)
         kk = k or default_k(next(iter(all_runs.values())))
