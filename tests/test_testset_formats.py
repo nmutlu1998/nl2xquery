@@ -318,3 +318,29 @@ def test_category_csv_without_schema_gets_it_by_instance_id(tmp_path):
     assert exs[2].db_id == "" and "no_schema" in exs[2].meta["schema_issues"]
     assert load_text2cypher.schema_stats == {"instance_id": 1, "exact": 1, "not_found": 1}
     assert [e.meta["category"] for e in exs] == ["projection"] * 3
+
+
+def test_clean_cypher_test_keeps_executable_questions():
+    from nl2xq.data.cypher_check import executable_test
+    from nl2xq.langs.base import Executor, QueryError
+
+    class Fake(Executor):
+        def execute(self, query, db_id):
+            if db_id == "neo4jlabs_demo_db_gone":
+                raise QueryError("neo4j execution failed: Neo.ClientError.Security.Unauthorized")
+            if "BAD" in query:
+                raise QueryError("neo4j execution failed: SyntaxError")
+            return [] if "EMPTY" in query else [{"n": 1}]
+
+    test = [Example("a", "q", "MATCH (n) RETURN n", "cypher", "neo4jlabs_demo_db_movies", {"category": "x"}),
+            Example("b", "q", "MATCH (n) RETURN n", "cypher", "neo4jlabs_demo_db_gone", {"category": "x"}),
+            Example("c", "q", "MATCH (n) RETURN n", "cypher", "schema-abc", {"category": "y"}),
+            Example("d", "q", "BAD", "cypher", "neo4jlabs_demo_db_movies", {"category": "y"}),
+            Example("e", "q", "EMPTY", "cypher", "neo4jlabs_demo_db_movies", {"category": "y"})]
+    kept, rep = executable_test(test, Fake())
+    assert [e.id for e in kept] == ["a", "e"]
+    assert rep["dropped"] == {"database refuses login (unauthorized)": 1, "no database alias": 1,
+                              "gold syntax error": 1}
+    assert rep["unusable_databases"] == {"neo4jlabs_demo_db_gone": "database refuses login (unauthorized)"}
+    kept, rep = executable_test(test, Fake(), drop_empty=True)
+    assert [e.id for e in kept] == ["a"] and rep["per_category"]["y"] == {"before": 3, "after": 0}

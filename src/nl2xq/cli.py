@@ -299,6 +299,24 @@ def cmd_report(a):
         plot_curves(a.runs, a.plot)
 
 
+def cmd_clean_cypher_test(a):
+    from nl2xq.data.cypher_check import executable_test
+    from nl2xq.data.examples import load_examples, save_examples
+    from nl2xq.data.schema import load_schemas
+    from nl2xq.experiments.runner import build_executor
+    from nl2xq.progress import Progress
+    cfg = json.loads(Path(a.config).read_text())
+    test = load_examples(a.test or cfg["data"]["test"])
+    schemas = load_schemas(cfg["data"]["schemas"]) if cfg["data"].get("schemas") else {}
+    ex = build_executor(cfg["executor"], schemas)
+    kept, rep = executable_test(test, ex, a.drop_empty, Progress(len(test), "gold queries", unit="questions"))
+    save_examples(a.out, kept)
+    _dump(rep, a.report)
+    print(json.dumps({k: rep[k] for k in ("n_before", "n_after", "dropped", "unusable_databases",
+                                          "per_category")}, indent=2))
+    print(f"wrote {a.out}")
+
+
 def cmd_reanalyse(a):
     from nl2xq.experiments.runner import reanalyse
     files = reanalyse(a.config, a.runs)
@@ -478,6 +496,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--output")
     p.add_argument("--plot")
     p.set_defaults(fn=cmd_report)
+
+    p = sub.add_parser("clean-cypher-test", help="keep only Cypher test questions whose gold query runs")
+    p.add_argument("--config", default="configs/cypher_main.json", help="config with the executor")
+    p.add_argument("--test", help="test file (default: the config's data.test)")
+    p.add_argument("--out", required=True, help="cleaned test file")
+    p.add_argument("--report", help="JSON report (what was dropped, per database / category)")
+    p.add_argument("--drop-empty", action="store_true", help="also drop questions whose gold result is empty")
+    p.set_defaults(fn=cmd_clean_cypher_test)
 
     p = sub.add_parser("reanalyse", help="recompute errors.json of finished two-stage runs (no model, no database)")
     p.add_argument("--config", required=True, help="the experiment config the runs were made with")
